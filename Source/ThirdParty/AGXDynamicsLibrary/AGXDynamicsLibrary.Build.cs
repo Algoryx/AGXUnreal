@@ -206,7 +206,7 @@ public class AGXDynamicsLibrary : ModuleRules
 		BundledAGXResources =
 			new AGXResourcesInfo(Target, AGXResourcesLocation.BundledAGX, BundledAGXResourcesPath);
 		InstalledAGXResources =
-			IsAGXSetupEnvCalled() ? new AGXResourcesInfo(Target, AGXResourcesLocation.LocalBuildAGX) : null;
+			IsAGXSetupEnvCalled() ? new AGXResourcesInfo(Target, AGXResourcesLocation.InstalledAGX) : null;
 
 		// The AGX Dynamics version we are currently building against.
 		AGXVersion TargetAGXVersion =
@@ -232,6 +232,7 @@ public class AGXDynamicsLibrary : ModuleRules
 		RuntimeLibFiles.Add("agx-nt-ros2", LibSource.Dependencies);
 		RuntimeLibFiles.Add("fastcdr*", LibSource.Dependencies);
 		RuntimeLibFiles.Add("fastrtps*", LibSource.Dependencies);
+		RuntimeLibFiles.Add("ddsc", LibSource.Dependencies);
 
 		// OpenPLX runtime library files:
 		RuntimeLibFiles.Add("agxOpenPLX", LibSource.AGX);
@@ -261,14 +262,13 @@ public class AGXDynamicsLibrary : ModuleRules
 		if (Target.Platform == UnrealTargetPlatform.Linux) {
 			// Additional libraries in the AGX Dynamics bundle on Linux.
 			RuntimeLibFiles.Add("libcudart.so.13", LibSource.Dependencies);
-			RuntimeLibFiles.Add("ddsc", LibSource.Dependencies);
 			RuntimeLibFiles.Add("libzmq.so.5", LibSource.Dependencies);
 			RuntimeLibFiles.Add("protobuf", LibSource.Dependencies);
 		}
 		if (Target.Platform == UnrealTargetPlatform.Win64) {
 			// Additional libraries in the AGX Dynamics bundle on Windows.
 			RuntimeLibFiles.Add("gdal", LibSource.Dependencies);
-			RuntimeLibFiles.Add("libzmq-v143-mt-4_3_5", LibSource.Dependencies);
+			RuntimeLibFiles.Add("libzmq-v*-mt-4_3_5", LibSource.Dependencies);
 			RuntimeLibFiles.Add("libprotobuf", LibSource.Dependencies);
 			RuntimeLibFiles.Add("zlib", LibSource.Dependencies);
 			RuntimeLibFiles.Add("libpng16", LibSource.Dependencies);
@@ -276,6 +276,7 @@ public class AGXDynamicsLibrary : ModuleRules
 			RuntimeLibFiles.Add("OIS", LibSource.Dependencies);
 			RuntimeLibFiles.Add("tbb12", LibSource.Dependencies);
 			RuntimeLibFiles.Add("openplx-usdplugin", LibSource.Dependencies);
+			RuntimeLibFiles.Add("usd_ms", LibSource.Dependencies);
 		}
 
 		// List of link-time libraries from AGX Dynamics and its dependencies
