@@ -268,7 +268,7 @@ public class AGXDynamicsLibrary : ModuleRules
 		if (Target.Platform == UnrealTargetPlatform.Win64) {
 			// Additional libraries in the AGX Dynamics bundle on Windows.
 			RuntimeLibFiles.Add("gdal", LibSource.Dependencies);
-			RuntimeLibFiles.Add("libzmq-v143-mt-4_3_5", LibSource.Dependencies);
+			RuntimeLibFiles.Add("libzmq-v*-mt-4_3_5", LibSource.Dependencies);
 			RuntimeLibFiles.Add("libprotobuf", LibSource.Dependencies);
 			RuntimeLibFiles.Add("zlib", LibSource.Dependencies);
 			RuntimeLibFiles.Add("libpng16", LibSource.Dependencies);
@@ -276,6 +276,7 @@ public class AGXDynamicsLibrary : ModuleRules
 			RuntimeLibFiles.Add("OIS", LibSource.Dependencies);
 			RuntimeLibFiles.Add("tbb12", LibSource.Dependencies);
 			RuntimeLibFiles.Add("openplx-usdplugin", LibSource.Dependencies);
+			RuntimeLibFiles.Add("usd_ms", LibSource.Dependencies);
 		}
 
 		// List of link-time libraries from AGX Dynamics and its dependencies
