@@ -22,12 +22,6 @@ struct AGXUNREAL_API FAGX_IMUSensorReference : public FAGX_ComponentReference
 	UAGX_IMUSensorComponent* GetIMUComponent() const;
 };
 
-FORCEINLINE uint32 GetTypeHash(const FAGX_IMUSensorReference& Thing)
-{
-	uint32 Hash = FCrc::MemCrc32(&Thing, sizeof(FAGX_IMUSensorReference));
-	return Hash;
-}
-
 // Blueprint API
 
 UCLASS()

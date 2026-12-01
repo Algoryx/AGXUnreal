@@ -22,12 +22,6 @@ struct AGXUNREAL_API FAGX_SceneCaptureComponent2DReference : public FAGX_Compone
 	USceneCaptureComponent2D* GetSceneCaptureComponent2D() const;
 };
 
-FORCEINLINE uint32 GetTypeHash(const FAGX_SceneCaptureComponent2DReference& Thing)
-{
-	uint32 Hash = FCrc::MemCrc32(&Thing, sizeof(FAGX_SceneCaptureComponent2DReference));
-	return Hash;
-}
-
 // Blueprint API
 
 UCLASS()
