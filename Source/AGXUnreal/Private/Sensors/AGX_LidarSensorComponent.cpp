@@ -433,7 +433,7 @@ namespace AGX_LidarSensorComponent_helpers
 		const FString BaseName =
 			CleanBarrierName.IsEmpty() ? ModelParametersType.GetName() : CleanBarrierName;
 		return FAGX_ObjectUtilities::SanitizeAndMakeNameUnique(
-			Outer, FString::Printf(TEXT("AGX_LMP_%s"), *BaseName),
+			Outer, FString::Printf(TEXT("LMP_%s"), *BaseName),
 			UAGX_LidarModelParameters::StaticClass());
 	}
 

@@ -267,7 +267,7 @@ FReply FAGX_LidarSensorComponentCustomization::OnCreateModelParametersAssetButto
 	}
 
 	// Ask the user to specify file name and location for the Model Parameters Asset to be created.
-	const FString DefaultAssetName = FString::Printf(TEXT("AGX_LMP_%s"), *FromEnum(Lidar->GetModel()));
+	const FString DefaultAssetName = FString::Printf(TEXT("LMP_%s"), *FromEnum(Lidar->GetModel()));
 
 	auto ModelParametersType = FAGX_SensorUtilities::GetParameterTypeFrom(Lidar->GetModel());
 	if (ModelParametersType == nullptr)
