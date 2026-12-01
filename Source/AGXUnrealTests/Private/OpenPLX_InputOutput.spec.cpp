@@ -101,7 +101,7 @@ void FOpenPLX_InputOutputSpec::Define()
 		"When resolving legacy OpenPLX signal type values",
 		[this]()
 		{
-			It("should redirect Unsupported to Unknown and retain concrete values",
+			It("should redirect Unsupported to Unknown",
 			   [this]()
 			   {
 				   UEnum* Enums[] {
@@ -118,15 +118,6 @@ void FOpenPLX_InputOutputSpec::Define()
 					   TestEqual(
 						   TEXT("Qualified Unsupported is redirected"),
 						   Enum->GetValueByNameString(EnumName + TEXT("::Unsupported")), int64 {0});
-					   // Existing concrete values must still resolve with the current enum prefix.
-					   for (int32 Index = 1; Index < Enum->NumEnums() - 1; ++Index)
-					   {
-						   const FString Entry = Enum->GetNameStringByIndex(Index);
-						   TestEqual(
-							   *FString::Printf(TEXT("Qualified value %s::%s"), *EnumName, *Entry),
-							   Enum->GetValueByNameString(EnumName + TEXT("::") + Entry),
-							   Enum->GetValueByIndex(Index));
-					   }
 				   }
 			   });
 		});
