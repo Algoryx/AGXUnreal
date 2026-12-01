@@ -245,6 +245,11 @@ FString FAGX_ImportUtilities::GetImportLidarModelParametersDirectoryName()
 	return FString("LidarModelParameters");
 }
 
+FString FAGX_ImportUtilities::GetImportCameraDirectoryName()
+{
+	return FString("Camera");
+}
+
 FString FAGX_ImportUtilities::GetImportSteeringParametersDirectoryName()
 {
 	return FString("SteeringParameters");
@@ -338,6 +343,27 @@ AGXUNREALEDITOR_API_TEMPLATE FString
 FAGX_ImportUtilities::GetImportAssetDirectoryName<UAGX_LidarModelParameters>()
 {
 	return GetImportLidarModelParametersDirectoryName();
+}
+
+template <>
+AGXUNREALEDITOR_API_TEMPLATE FString
+FAGX_ImportUtilities::GetImportAssetDirectoryName<UAGX_CameraPhotodetectorBase>()
+{
+	return GetImportCameraDirectoryName();
+}
+
+template <>
+AGXUNREALEDITOR_API_TEMPLATE FString
+FAGX_ImportUtilities::GetImportAssetDirectoryName<UAGX_CameraLensBase>()
+{
+	return GetImportCameraDirectoryName();
+}
+
+template <>
+AGXUNREALEDITOR_API_TEMPLATE FString
+FAGX_ImportUtilities::GetImportAssetDirectoryName<UAGX_LensDistortionBase>()
+{
+	return GetImportCameraDirectoryName();
 }
 
 template <>
