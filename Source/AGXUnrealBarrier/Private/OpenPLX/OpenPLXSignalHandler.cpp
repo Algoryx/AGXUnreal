@@ -37,7 +37,6 @@
 
 // Standard library includes.
 #include <cstdint>
-#include <limits>
 
 FOpenPLXSignalHandler::FOpenPLXSignalHandler()
 	: AssemblyRef {new FAssemblyRef()}
@@ -515,61 +514,6 @@ namespace OpenPLXSignalHandler_helpers
 		return Convert(ValueMaybe);
 	}
 
-	bool InterfaceWriteUnsignedInteger(
-		openplx::HeapControlInterface& Interface, const std::string& Name, const uint64_t Value)
-	{
-		return Interface.write(Name, Value);
-	}
-
-	TOptional<uint64_t> InterfaceReadUnsignedInteger(
-		openplx::HeapControlInterface& Interface, const std::string& Name)
-	{
-		std::optional<uint64_t> ValueMaybe = Interface.read<uint64_t>(Name);
-		return Convert(ValueMaybe);
-	}
-
-	// Blueprint uses signed int64 pins. Preserve unsigned fields without wrapping their values.
-	bool InterfaceWriteUnsignedIntegerAsSigned(
-		openplx::HeapControlInterface& Interface, const std::string& Name, int64_t Value)
-	{
-		if (Value < 0)
-		{
-			UE_LOG(
-				LogAGX, Warning,
-				TEXT(
-					"OpenPLX Signal Handler: Cannot write negative value %lld to unsigned integer "
-					"input '%s'."),
-				static_cast<long long>(Value), UTF8_TO_TCHAR(Name.c_str()));
-			return false;
-		}
-		return InterfaceWriteUnsignedInteger(Interface, Name, static_cast<uint64_t>(Value));
-	}
-
-	TOptional<int64_t> InterfaceReadUnsignedIntegerAsSigned(
-		openplx::HeapControlInterface& Interface, const std::string& Name)
-	{
-		const TOptional<uint64_t> Value = InterfaceReadUnsignedInteger(Interface, Name);
-		if (!Value)
-		{
-			UE_LOG(
-				LogAGX, Warning,
-				TEXT("OpenPLX Signal Handler: Could not read unsigned integer output '%s'."),
-				UTF8_TO_TCHAR(Name.c_str()));
-			return {};
-		}
-		if (*Value > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
-		{
-			UE_LOG(
-				LogAGX, Warning,
-				TEXT(
-					"OpenPLX Signal Handler: Cannot receive unsigned integer value %llu from "
-					"output '%s' as a signed 64-bit integer because it exceeds the signed range."),
-				static_cast<unsigned long long>(*Value), UTF8_TO_TCHAR(Name.c_str()));
-			return {};
-		}
-		return static_cast<int64_t>(*Value);
-	}
-
 	bool InterfaceWriteReal(
 		openplx::HeapControlInterface& Interface, const std::string& Name, const agx::Real Value)
 	{
@@ -894,8 +838,6 @@ namespace OpenPLXSignalHandler_helpers
 		bool (*)(openplx::HeapControlInterface&, const std::string&, bool);
 	using IntWriteFuncPtr =
 		bool (*)(openplx::HeapControlInterface&, const std::string&, int64_t);
-	using UIntWriteFuncPtr =
-		bool (*)(openplx::HeapControlInterface&, const std::string&, uint64_t);
 	using RealWriteFuncPtr =
 		bool (*)(openplx::HeapControlInterface&, const std::string&, agx::Real);
 	using Vec2WriteFuncPtr =
@@ -907,8 +849,6 @@ namespace OpenPLXSignalHandler_helpers
 		TOptional<bool> (*)(openplx::HeapControlInterface&, const std::string&);
 	using IntReadFuncPtr =
 		TOptional<int64_t> (*)(openplx::HeapControlInterface&, const std::string&);
-	using UIntReadFuncPtr =
-		TOptional<uint64_t> (*)(openplx::HeapControlInterface&, const std::string&);
 	using RealReadFuncPtr =
 		TOptional<agx::Real> (*)(openplx::HeapControlInterface&, const std::string&);
 	using Vec2ReadFuncPtr =
@@ -938,13 +878,6 @@ namespace OpenPLXSignalHandler_helpers
 	{
 		using Write = IntWriteFuncPtr;
 		using Read = IntReadFuncPtr;
-	};
-
-	template <>
-	struct SelectInterfaceFunction<uint64_t>
-	{
-		using Write = UIntWriteFuncPtr;
-		using Read = UIntReadFuncPtr;
 	};
 
 	template <>
@@ -1004,9 +937,6 @@ namespace OpenPLXSignalHandler_helpers
 	template <>
 	IntWriteFuncPtr GetInterfaceWriteFunction<int64_t>(const FOpenPLX_Input& Input)
 	{
-		if (FOpenPLX_Utilities::GetResolvedValueLayout(Input) ==
-			EOpenPLX_ValueLayout::UnsignedInteger)
-			return InterfaceWriteUnsignedIntegerAsSigned;
 		return (FOpenPLX_Utilities::GetResolvedValueLayout(Input) == EOpenPLX_ValueLayout::Integer)
 				   ? InterfaceWriteSignedInteger
 				   : nullptr;
@@ -1015,29 +945,8 @@ namespace OpenPLXSignalHandler_helpers
 	template <>
 	IntReadFuncPtr GetInterfaceReadFunction<int64_t>(const FOpenPLX_Output& Output)
 	{
-		if (FOpenPLX_Utilities::GetResolvedValueLayout(Output) ==
-			EOpenPLX_ValueLayout::UnsignedInteger)
-			return InterfaceReadUnsignedIntegerAsSigned;
 		return (FOpenPLX_Utilities::GetResolvedValueLayout(Output) == EOpenPLX_ValueLayout::Integer)
 				   ? InterfaceReadSignedInteger
-				   : nullptr;
-	}
-
-	template <>
-	UIntWriteFuncPtr GetInterfaceWriteFunction<uint64_t>(const FOpenPLX_Input& Input)
-	{
-		return (FOpenPLX_Utilities::GetResolvedValueLayout(Input) ==
-				EOpenPLX_ValueLayout::UnsignedInteger)
-				   ? InterfaceWriteUnsignedInteger
-				   : nullptr;
-	}
-
-	template <>
-	UIntReadFuncPtr GetInterfaceReadFunction<uint64_t>(const FOpenPLX_Output& Output)
-	{
-		return (FOpenPLX_Utilities::GetResolvedValueLayout(Output) ==
-				EOpenPLX_ValueLayout::UnsignedInteger)
-				   ? InterfaceReadUnsignedInteger
 				   : nullptr;
 	}
 

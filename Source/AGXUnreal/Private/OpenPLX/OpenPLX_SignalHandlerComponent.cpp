@@ -598,8 +598,7 @@ bool UOpenPLX_SignalHandlerComponent::SendInteger(
 	if (!SignalHandler.IsInitialized())
 		return false;
 
-	if (FOpenPLX_Utilities::GetResolvedValueLayout(Input) != EOpenPLX_ValueLayout::Integer &&
-		FOpenPLX_Utilities::GetResolvedValueLayout(Input) != EOpenPLX_ValueLayout::UnsignedInteger)
+	if (FOpenPLX_Utilities::GetResolvedValueLayout(Input) != EOpenPLX_ValueLayout::Integer)
 	{
 		LogTypeMismatchWarning("SendInteger", Input.Name.ToString(), "Input");
 		return false;
@@ -642,8 +641,7 @@ bool UOpenPLX_SignalHandlerComponent::ReceiveInteger(
 	if (!SignalHandler.IsInitialized())
 		return false;
 
-	if (FOpenPLX_Utilities::GetResolvedValueLayout(Output) != EOpenPLX_ValueLayout::Integer &&
-		FOpenPLX_Utilities::GetResolvedValueLayout(Output) != EOpenPLX_ValueLayout::UnsignedInteger)
+	if (FOpenPLX_Utilities::GetResolvedValueLayout(Output) != EOpenPLX_ValueLayout::Integer)
 	{
 		LogTypeMismatchWarning("ReceiveInteger", Output.Name.ToString(), "Output");
 		return false;

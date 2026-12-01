@@ -28,7 +28,6 @@ enum class EOpenPLX_ValueLayout : uint8
 	Real,
 	Boolean,
 	Integer,
-	UnsignedInteger,
 	RangeReal,
 	Vector2,
 	Vector3,

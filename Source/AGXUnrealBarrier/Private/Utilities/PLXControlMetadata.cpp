@@ -66,8 +66,6 @@ namespace PLXControlMetadata
 					return Layout::Boolean;
 				case FieldType::Int:
 					return Layout::Integer;
-				case FieldType::UInt:
-					return Layout::UnsignedInteger;
 				default:
 					return Layout::Unsupported;
 			}

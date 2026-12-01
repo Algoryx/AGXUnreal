@@ -18,8 +18,6 @@ namespace OpenPLX_Utilities_helpers
 			return EOpenPLX_ValueLayout::Boolean;
 		if (Utilities::IsIntegerType(Type))
 			return EOpenPLX_ValueLayout::Integer;
-		if (Utilities::IsUnsignedIntegerType(Type))
-			return EOpenPLX_ValueLayout::UnsignedInteger;
 		if (Utilities::IsRangeType(Type))
 			return EOpenPLX_ValueLayout::RangeReal;
 		if (Utilities::IsVector2Type(Type))
@@ -215,18 +213,6 @@ bool FOpenPLX_Utilities::IsIntegerType(EOpenPLX_OutputType Type)
 	}
 }
 
-bool FOpenPLX_Utilities::IsUnsignedIntegerType(EOpenPLX_InputType Type)
-{
-	// Add switch statement here once we identify an input with unsigned integer type.
-	return false;
-}
-
-bool FOpenPLX_Utilities::IsUnsignedIntegerType(EOpenPLX_OutputType Type)
-{
-	// Add switch statement here once we identify an output with unsigned integer type.
-	return false;
-}
-
 bool FOpenPLX_Utilities::IsBooleanType(EOpenPLX_InputType Type)
 {
 	switch (Type)
@@ -285,8 +271,6 @@ const TCHAR* FOpenPLX_Utilities::GetPrimitiveTypeName(EOpenPLX_InputType Type)
 		return TEXT("Boolean");
 	if (IsIntegerType(Type))
 		return TEXT("Integer");
-	if (IsUnsignedIntegerType(Type))
-		return TEXT("UnsignedInteger");
 	if (IsRealType(Type))
 		return TEXT("Real");
 	if (IsRangeType(Type))
@@ -304,8 +288,6 @@ const TCHAR* FOpenPLX_Utilities::GetPrimitiveTypeName(EOpenPLX_OutputType Type)
 		return TEXT("Boolean");
 	if (IsIntegerType(Type))
 		return TEXT("Integer");
-	if (IsUnsignedIntegerType(Type))
-		return TEXT("UnsignedInteger");
 	if (IsRealType(Type))
 		return TEXT("Real");
 	if (IsRangeType(Type))
