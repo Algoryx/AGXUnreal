@@ -39,6 +39,7 @@ struct FHeapControlInterfacePtr
 struct FOpenPLXMarshallingRef
 {
 	std::shared_ptr<openplx::Marshalling> Marshalling;
+	bool bConvertUnits {true};
 
 	FOpenPLXMarshallingRef() = default;
 	FOpenPLXMarshallingRef(std::shared_ptr<openplx::Marshalling> InMarshalling)
