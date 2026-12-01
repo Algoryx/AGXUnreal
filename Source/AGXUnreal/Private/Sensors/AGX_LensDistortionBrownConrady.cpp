@@ -13,6 +13,9 @@
 #include "Utilities/AGX_ImportRuntimeUtilities.h"
 #include "Utilities/AGX_ObjectUtilities.h"
 
+// Standard library includes.
+#include <utility>
+
 namespace AGX_LensDistortionBrownConrady_helpers
 {
 	FString CreateAssetName(const FCameraBarrier& Barrier, FAGX_ImportContext& Context)
@@ -28,119 +31,107 @@ namespace AGX_LensDistortionBrownConrady_helpers
 			Context.Outer, FString::Printf(TEXT("AGX_LensDistortionBrownConrady_%s"), *BaseName),
 			UAGX_LensDistortionBrownConrady::StaticClass());
 	}
+
+	// Return nullptr when already on the runtime instance, so the getter macro
+	// reads its native or stored value instead of recursively calling itself.
+	std::pair<UAGX_LensDistortionBrownConrady*, FLensDistortionBrownConradyBarrier*>
+	GetInstanceAndNative(UAGX_LensDistortionBrownConrady& Distortion)
+	{
+		UAGX_LensDistortionBrownConrady* BrownConradyInstance =
+			Cast<UAGX_LensDistortionBrownConrady>(Distortion.GetInstance());
+		return {
+			BrownConradyInstance != &Distortion ? BrownConradyInstance : nullptr,
+			Distortion.GetNativeAsBrownConrady()};
+	}
+
+	std::pair<
+		const UAGX_LensDistortionBrownConrady*, const FLensDistortionBrownConradyBarrier*>
+	GetInstanceAndNative(const UAGX_LensDistortionBrownConrady& Distortion)
+	{
+		const UAGX_LensDistortionBrownConrady* BrownConradyInstance =
+			Cast<UAGX_LensDistortionBrownConrady>(Distortion.GetInstance());
+		return {
+			BrownConradyInstance != &Distortion ? BrownConradyInstance : nullptr,
+			Distortion.GetNativeAsBrownConrady()};
+	}
 }
 
 void UAGX_LensDistortionBrownConrady::SetK1(double InK1)
 {
-	UAGX_LensDistortionBrownConrady* BrownConradyInstance =
-		IsInstance() ? this : Cast<UAGX_LensDistortionBrownConrady>(Instance.Get());
-	FLensDistortionBrownConradyBarrier* BrownConradyNativeBarrier =
-		BrownConradyInstance != nullptr ? BrownConradyInstance->GetNativeAsBrownConrady()
-										: nullptr;
+	const auto [BrownConradyInstance, BrownConradyNativeBarrier] =
+		AGX_LensDistortionBrownConrady_helpers::GetInstanceAndNative(*this);
 	AGX_ASSET_SETTER_IMPL_INTERNAL(
 		K1, InK1, SetK1, BrownConradyInstance, HasNative, BrownConradyNativeBarrier, ->);
 }
 
 double UAGX_LensDistortionBrownConrady::GetK1() const
 {
-	const UAGX_LensDistortionBrownConrady* BrownConradyInstance =
-		IsInstance() ? nullptr : Cast<UAGX_LensDistortionBrownConrady>(Instance.Get());
-	const UAGX_LensDistortionBrownConrady* NativeOwner =
-		BrownConradyInstance != nullptr ? BrownConradyInstance : this;
-	const FLensDistortionBrownConradyBarrier* BrownConradyNativeBarrier =
-		NativeOwner->GetNativeAsBrownConrady();
+	const auto [BrownConradyInstance, BrownConradyNativeBarrier] =
+		AGX_LensDistortionBrownConrady_helpers::GetInstanceAndNative(*this);
 	AGX_ASSET_GETTER_IMPL_INTERNAL(
 		K1, GetK1, BrownConradyInstance, HasNative, BrownConradyNativeBarrier, ->);
 }
 
 void UAGX_LensDistortionBrownConrady::SetK2(double InK2)
 {
-	UAGX_LensDistortionBrownConrady* BrownConradyInstance =
-		IsInstance() ? this : Cast<UAGX_LensDistortionBrownConrady>(Instance.Get());
-	FLensDistortionBrownConradyBarrier* BrownConradyNativeBarrier =
-		BrownConradyInstance != nullptr ? BrownConradyInstance->GetNativeAsBrownConrady()
-										: nullptr;
+	const auto [BrownConradyInstance, BrownConradyNativeBarrier] =
+		AGX_LensDistortionBrownConrady_helpers::GetInstanceAndNative(*this);
 	AGX_ASSET_SETTER_IMPL_INTERNAL(
 		K2, InK2, SetK2, BrownConradyInstance, HasNative, BrownConradyNativeBarrier, ->);
 }
 
 double UAGX_LensDistortionBrownConrady::GetK2() const
 {
-	const UAGX_LensDistortionBrownConrady* BrownConradyInstance =
-		IsInstance() ? nullptr : Cast<UAGX_LensDistortionBrownConrady>(Instance.Get());
-	const UAGX_LensDistortionBrownConrady* NativeOwner =
-		BrownConradyInstance != nullptr ? BrownConradyInstance : this;
-	const FLensDistortionBrownConradyBarrier* BrownConradyNativeBarrier =
-		NativeOwner->GetNativeAsBrownConrady();
+	const auto [BrownConradyInstance, BrownConradyNativeBarrier] =
+		AGX_LensDistortionBrownConrady_helpers::GetInstanceAndNative(*this);
 	AGX_ASSET_GETTER_IMPL_INTERNAL(
 		K2, GetK2, BrownConradyInstance, HasNative, BrownConradyNativeBarrier, ->);
 }
 
 void UAGX_LensDistortionBrownConrady::SetK3(double InK3)
 {
-	UAGX_LensDistortionBrownConrady* BrownConradyInstance =
-		IsInstance() ? this : Cast<UAGX_LensDistortionBrownConrady>(Instance.Get());
-	FLensDistortionBrownConradyBarrier* BrownConradyNativeBarrier =
-		BrownConradyInstance != nullptr ? BrownConradyInstance->GetNativeAsBrownConrady()
-										: nullptr;
+	const auto [BrownConradyInstance, BrownConradyNativeBarrier] =
+		AGX_LensDistortionBrownConrady_helpers::GetInstanceAndNative(*this);
 	AGX_ASSET_SETTER_IMPL_INTERNAL(
 		K3, InK3, SetK3, BrownConradyInstance, HasNative, BrownConradyNativeBarrier, ->);
 }
 
 double UAGX_LensDistortionBrownConrady::GetK3() const
 {
-	const UAGX_LensDistortionBrownConrady* BrownConradyInstance =
-		IsInstance() ? nullptr : Cast<UAGX_LensDistortionBrownConrady>(Instance.Get());
-	const UAGX_LensDistortionBrownConrady* NativeOwner =
-		BrownConradyInstance != nullptr ? BrownConradyInstance : this;
-	const FLensDistortionBrownConradyBarrier* BrownConradyNativeBarrier =
-		NativeOwner->GetNativeAsBrownConrady();
+	const auto [BrownConradyInstance, BrownConradyNativeBarrier] =
+		AGX_LensDistortionBrownConrady_helpers::GetInstanceAndNative(*this);
 	AGX_ASSET_GETTER_IMPL_INTERNAL(
 		K3, GetK3, BrownConradyInstance, HasNative, BrownConradyNativeBarrier, ->);
 }
 
 void UAGX_LensDistortionBrownConrady::SetP1(double InP1)
 {
-	UAGX_LensDistortionBrownConrady* BrownConradyInstance =
-		IsInstance() ? this : Cast<UAGX_LensDistortionBrownConrady>(Instance.Get());
-	FLensDistortionBrownConradyBarrier* BrownConradyNativeBarrier =
-		BrownConradyInstance != nullptr ? BrownConradyInstance->GetNativeAsBrownConrady()
-										: nullptr;
+	const auto [BrownConradyInstance, BrownConradyNativeBarrier] =
+		AGX_LensDistortionBrownConrady_helpers::GetInstanceAndNative(*this);
 	AGX_ASSET_SETTER_IMPL_INTERNAL(
 		P1, InP1, SetP1, BrownConradyInstance, HasNative, BrownConradyNativeBarrier, ->);
 }
 
 double UAGX_LensDistortionBrownConrady::GetP1() const
 {
-	const UAGX_LensDistortionBrownConrady* BrownConradyInstance =
-		IsInstance() ? nullptr : Cast<UAGX_LensDistortionBrownConrady>(Instance.Get());
-	const UAGX_LensDistortionBrownConrady* NativeOwner =
-		BrownConradyInstance != nullptr ? BrownConradyInstance : this;
-	const FLensDistortionBrownConradyBarrier* BrownConradyNativeBarrier =
-		NativeOwner->GetNativeAsBrownConrady();
+	const auto [BrownConradyInstance, BrownConradyNativeBarrier] =
+		AGX_LensDistortionBrownConrady_helpers::GetInstanceAndNative(*this);
 	AGX_ASSET_GETTER_IMPL_INTERNAL(
 		P1, GetP1, BrownConradyInstance, HasNative, BrownConradyNativeBarrier, ->);
 }
 
 void UAGX_LensDistortionBrownConrady::SetP2(double InP2)
 {
-	UAGX_LensDistortionBrownConrady* BrownConradyInstance =
-		IsInstance() ? this : Cast<UAGX_LensDistortionBrownConrady>(Instance.Get());
-	FLensDistortionBrownConradyBarrier* BrownConradyNativeBarrier =
-		BrownConradyInstance != nullptr ? BrownConradyInstance->GetNativeAsBrownConrady()
-										: nullptr;
+	const auto [BrownConradyInstance, BrownConradyNativeBarrier] =
+		AGX_LensDistortionBrownConrady_helpers::GetInstanceAndNative(*this);
 	AGX_ASSET_SETTER_IMPL_INTERNAL(
 		P2, InP2, SetP2, BrownConradyInstance, HasNative, BrownConradyNativeBarrier, ->);
 }
 
 double UAGX_LensDistortionBrownConrady::GetP2() const
 {
-	const UAGX_LensDistortionBrownConrady* BrownConradyInstance =
-		IsInstance() ? nullptr : Cast<UAGX_LensDistortionBrownConrady>(Instance.Get());
-	const UAGX_LensDistortionBrownConrady* NativeOwner =
-		BrownConradyInstance != nullptr ? BrownConradyInstance : this;
-	const FLensDistortionBrownConradyBarrier* BrownConradyNativeBarrier =
-		NativeOwner->GetNativeAsBrownConrady();
+	const auto [BrownConradyInstance, BrownConradyNativeBarrier] =
+		AGX_LensDistortionBrownConrady_helpers::GetInstanceAndNative(*this);
 	AGX_ASSET_GETTER_IMPL_INTERNAL(
 		P2, GetP2, BrownConradyInstance, HasNative, BrownConradyNativeBarrier, ->);
 }
