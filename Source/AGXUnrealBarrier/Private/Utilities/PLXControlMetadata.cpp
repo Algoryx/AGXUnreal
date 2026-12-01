@@ -27,7 +27,7 @@
 namespace PLXControlMetadata
 {
 	using FFields = std::map<std::string, openplx::FieldType>;
-	using FPath = std::unordered_set<const openplx::Core::Object*>;
+	using FActiveObjects = std::unordered_set<const openplx::Core::Object*>;
 
 	template <typename TypeT>
 	struct TMetadata
@@ -44,11 +44,11 @@ namespace PLXControlMetadata
 	// Keep cycle detection local to the current branch, allowing shared targets in other branches.
 	struct FVisit
 	{
-		FPath& Path;
+		FActiveObjects& ActiveObjects;
 		const openplx::Core::Object* Object;
 		~FVisit()
 		{
-			Path.erase(Object);
+			ActiveObjects.erase(Object);
 		}
 	};
 
@@ -156,11 +156,12 @@ namespace PLXControlMetadata
 		return Result;
 	}
 
-	FInputMetadata ResolveInput(const openplx::Physics::Signals::Input& Input, FPath& Path)
+	FInputMetadata ResolveInput(
+		const openplx::Physics::Signals::Input& Input, FActiveObjects& ActiveObjects)
 	{
-		if (!Path.insert(&Input).second)
+		if (!ActiveObjects.insert(&Input).second)
 			return {};
-		FVisit Visit {Path, &Input};
+		FVisit Visit {ActiveObjects, &Input};
 		const auto* Broadcast =
 			dynamic_cast<const openplx::Control::Virtual::BroadcastInput*>(&Input);
 		if (Broadcast != nullptr)
@@ -173,7 +174,7 @@ namespace PLXControlMetadata
 			{
 				if (Target == nullptr)
 					return {};
-				const FInputMetadata Branch = ResolveInput(*Target, Path);
+				const FInputMetadata Branch = ResolveInput(*Target, ActiveObjects);
 				if (Branch.Layout == EOpenPLX_ValueLayout::Unsupported)
 					return {};
 				if (bFirst)
@@ -199,33 +200,34 @@ namespace PLXControlMetadata
 		{
 			const auto Target = Affine->target();
 			return ResolveAffine(
-				Target != nullptr ? ResolveInput(*Target, Path) : FInputMetadata {}, *Affine,
-				EOpenPLX_VirtualType::AffineTransform1DInput);
+				Target != nullptr ? ResolveInput(*Target, ActiveObjects) : FInputMetadata {},
+				*Affine, EOpenPLX_VirtualType::AffineTransform1DInput);
 		}
 		return ResolveConcrete(Input, FPLXUtilitiesInternal::GetInputType(Input));
 	}
 
-	FOutputMetadata ResolveOutput(const openplx::Physics::Signals::Output& Output, FPath& Path)
+	FOutputMetadata ResolveOutput(
+		const openplx::Physics::Signals::Output& Output, FActiveObjects& ActiveObjects)
 	{
-		if (!Path.insert(&Output).second)
+		if (!ActiveObjects.insert(&Output).second)
 			return {};
-		FVisit Visit {Path, &Output};
+		FVisit Visit {ActiveObjects, &Output};
 		const auto* Affine =
 			dynamic_cast<const openplx::Control::Virtual::AffineTransform1DOutput*>(&Output);
 		if (Affine != nullptr)
 		{
 			const auto Source = Affine->source();
 			return ResolveAffine(
-				Source != nullptr ? ResolveOutput(*Source, Path) : FOutputMetadata {}, *Affine,
-				EOpenPLX_VirtualType::AffineTransform1DOutput);
+				Source != nullptr ? ResolveOutput(*Source, ActiveObjects) : FOutputMetadata {},
+				*Affine, EOpenPLX_VirtualType::AffineTransform1DOutput);
 		}
 		return ResolveConcrete(Output, FPLXUtilitiesInternal::GetOutputType(Output));
 	}
 
 	void Resolve(const openplx::Physics::Signals::Input& Native, FOpenPLX_Input& Input)
 	{
-		FPath Path;
-		const FInputMetadata Metadata = ResolveInput(Native, Path);
+		FActiveObjects ActiveObjects;
+		const FInputMetadata Metadata = ResolveInput(Native, ActiveObjects);
 		Input.Type = Metadata.Type;
 		Input.VirtualType = Metadata.VirtualType;
 		Input.ValueLayout = Metadata.Layout;
@@ -233,8 +235,8 @@ namespace PLXControlMetadata
 
 	void Resolve(const openplx::Physics::Signals::Output& Native, FOpenPLX_Output& Output)
 	{
-		FPath Path;
-		const FOutputMetadata Metadata = ResolveOutput(Native, Path);
+		FActiveObjects ActiveObjects;
+		const FOutputMetadata Metadata = ResolveOutput(Native, ActiveObjects);
 		Output.Type = Metadata.Type;
 		Output.VirtualType = Metadata.VirtualType;
 		Output.ValueLayout = Metadata.Layout;
