@@ -28,19 +28,13 @@ namespace AGX_CameraCMOSSensor_helpers
 			UAGX_CameraCMOSSensor::StaticClass());
 	}
 
-	UAGX_CameraCMOSSensor* GetCMOSSensorInstance(UAGX_CameraCMOSSensor& Sensor)
-	{
-		return Sensor.IsInstance()
-			       ? &Sensor
-			       : Cast<UAGX_CameraCMOSSensor>(Sensor.GetInstance());
-	}
-
 	template <typename SetPropertyFunc, typename UpdateNativeFunc>
 	void SetCMOSSensorProperty(
 		UAGX_CameraCMOSSensor& Sensor, SetPropertyFunc SetProperty,
 		UpdateNativeFunc UpdateNative)
 	{
-		UAGX_CameraCMOSSensor* CMOSSensorInstance = GetCMOSSensorInstance(Sensor);
+		UAGX_CameraCMOSSensor* CMOSSensorInstance =
+			Cast<UAGX_CameraCMOSSensor>(Sensor.GetInstance());
 		UAGX_CameraCMOSSensor* Target =
 			CMOSSensorInstance != nullptr ? CMOSSensorInstance : &Sensor;
 		const bool bModifyAsset = !Target->IsInstance();
@@ -60,7 +54,7 @@ namespace AGX_CameraCMOSSensor_helpers
 void UAGX_CameraCMOSSensor::SetSize(FVector2D InSize)
 {
 	UAGX_CameraCMOSSensor* CMOSSensorInstance =
-		IsInstance() ? this : Cast<UAGX_CameraCMOSSensor>(Instance.Get());
+		Cast<UAGX_CameraCMOSSensor>(GetInstance());
 	FCameraCMOSSensorBarrier* CMOSSensorNativeBarrier =
 		CMOSSensorInstance != nullptr ? CMOSSensorInstance->GetNativeAsCMOSSensor() : nullptr;
 	AGX_ASSET_SETTER_IMPL_INTERNAL(
@@ -70,7 +64,7 @@ void UAGX_CameraCMOSSensor::SetSize(FVector2D InSize)
 FVector2D UAGX_CameraCMOSSensor::GetSize() const
 {
 	const UAGX_CameraCMOSSensor* CMOSSensorInstance =
-		IsInstance() ? nullptr : Cast<UAGX_CameraCMOSSensor>(Instance.Get());
+		Cast<UAGX_CameraCMOSSensor>(Instance.Get());
 	const UAGX_CameraCMOSSensor* NativeOwner =
 		CMOSSensorInstance != nullptr ? CMOSSensorInstance : this;
 	const FCameraCMOSSensorBarrier* CMOSSensorNativeBarrier =
@@ -82,7 +76,7 @@ FVector2D UAGX_CameraCMOSSensor::GetSize() const
 void UAGX_CameraCMOSSensor::SetISO(double InISO)
 {
 	UAGX_CameraCMOSSensor* CMOSSensorInstance =
-		IsInstance() ? this : Cast<UAGX_CameraCMOSSensor>(Instance.Get());
+		Cast<UAGX_CameraCMOSSensor>(GetInstance());
 	FCameraCMOSSensorBarrier* CMOSSensorNativeBarrier =
 		CMOSSensorInstance != nullptr ? CMOSSensorInstance->GetNativeAsCMOSSensor() : nullptr;
 	AGX_ASSET_SETTER_IMPL_INTERNAL(
@@ -92,7 +86,7 @@ void UAGX_CameraCMOSSensor::SetISO(double InISO)
 double UAGX_CameraCMOSSensor::GetISO() const
 {
 	const UAGX_CameraCMOSSensor* CMOSSensorInstance =
-		IsInstance() ? nullptr : Cast<UAGX_CameraCMOSSensor>(Instance.Get());
+		Cast<UAGX_CameraCMOSSensor>(Instance.Get());
 	const UAGX_CameraCMOSSensor* NativeOwner =
 		CMOSSensorInstance != nullptr ? CMOSSensorInstance : this;
 	const FCameraCMOSSensorBarrier* CMOSSensorNativeBarrier =
@@ -104,7 +98,7 @@ double UAGX_CameraCMOSSensor::GetISO() const
 void UAGX_CameraCMOSSensor::SetShutterSpeed(double InShutterSpeed)
 {
 	UAGX_CameraCMOSSensor* CMOSSensorInstance =
-		IsInstance() ? this : Cast<UAGX_CameraCMOSSensor>(Instance.Get());
+		Cast<UAGX_CameraCMOSSensor>(GetInstance());
 	FCameraCMOSSensorBarrier* CMOSSensorNativeBarrier =
 		CMOSSensorInstance != nullptr ? CMOSSensorInstance->GetNativeAsCMOSSensor() : nullptr;
 	AGX_ASSET_SETTER_IMPL_INTERNAL(
@@ -115,7 +109,7 @@ void UAGX_CameraCMOSSensor::SetShutterSpeed(double InShutterSpeed)
 double UAGX_CameraCMOSSensor::GetShutterSpeed() const
 {
 	const UAGX_CameraCMOSSensor* CMOSSensorInstance =
-		IsInstance() ? nullptr : Cast<UAGX_CameraCMOSSensor>(Instance.Get());
+		Cast<UAGX_CameraCMOSSensor>(Instance.Get());
 	const UAGX_CameraCMOSSensor* NativeOwner =
 		CMOSSensorInstance != nullptr ? CMOSSensorInstance : this;
 	const FCameraCMOSSensorBarrier* CMOSSensorNativeBarrier =
@@ -145,7 +139,7 @@ void UAGX_CameraCMOSSensor::SetUseAutoExposure(bool bInUseAutoExposure)
 bool UAGX_CameraCMOSSensor::GetUseAutoExposure() const
 {
 	const UAGX_CameraCMOSSensor* CMOSSensorInstance =
-		IsInstance() ? nullptr : Cast<UAGX_CameraCMOSSensor>(Instance.Get());
+		Cast<UAGX_CameraCMOSSensor>(Instance.Get());
 	const UAGX_CameraCMOSSensor* NativeOwner =
 		CMOSSensorInstance != nullptr ? CMOSSensorInstance : this;
 	const FCameraCMOSSensorBarrier* CMOSSensorNativeBarrier =
@@ -172,7 +166,7 @@ void UAGX_CameraCMOSSensor::SetDynamicRange(double InDynamicRange)
 double UAGX_CameraCMOSSensor::GetDynamicRange() const
 {
 	const UAGX_CameraCMOSSensor* CMOSSensorInstance =
-		IsInstance() ? nullptr : Cast<UAGX_CameraCMOSSensor>(Instance.Get());
+		Cast<UAGX_CameraCMOSSensor>(Instance.Get());
 	if (CMOSSensorInstance != nullptr)
 		return CMOSSensorInstance->GetDynamicRange();
 
@@ -201,7 +195,7 @@ void UAGX_CameraCMOSSensor::SetExposureCompensation(double InExposureCompensatio
 double UAGX_CameraCMOSSensor::GetExposureCompensation() const
 {
 	const UAGX_CameraCMOSSensor* CMOSSensorInstance =
-		IsInstance() ? nullptr : Cast<UAGX_CameraCMOSSensor>(Instance.Get());
+		Cast<UAGX_CameraCMOSSensor>(Instance.Get());
 	if (CMOSSensorInstance != nullptr)
 		return CMOSSensorInstance->GetExposureCompensation();
 
@@ -333,7 +327,7 @@ FCameraCMOSSensorBarrier* UAGX_CameraCMOSSensor::GetNativeAsCMOSSensor()
 const FCameraCMOSSensorBarrier* UAGX_CameraCMOSSensor::GetNativeAsCMOSSensor() const
 {
 	const UAGX_CameraCMOSSensor* CMOSSensorInstance =
-		IsInstance() ? this : Cast<UAGX_CameraCMOSSensor>(Instance.Get());
+		Cast<UAGX_CameraCMOSSensor>(GetInstance());
 	if (CMOSSensorInstance == nullptr)
 		return nullptr;
 
