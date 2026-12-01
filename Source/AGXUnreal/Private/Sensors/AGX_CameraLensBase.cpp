@@ -6,7 +6,6 @@
 #include "AGX_AssetGetterSetterImpl.h"
 #include "AGX_Check.h"
 #include "AGX_LogCategory.h"
-#include "Utilities/AGX_ObjectUtilities.h"
 
 // Unreal Engine includes.
 #include "Engine/World.h"
@@ -96,13 +95,9 @@ void UAGX_CameraLensBase::CommitToAsset()
 		if (Asset == nullptr)
 			return;
 
-#if WITH_EDITOR
-		Asset->Modify();
-#endif
+		AGX_WithEditorWrappers::Modify(*Asset);
 		Asset->CopyProperties(*this);
-#if WITH_EDITOR
-		FAGX_ObjectUtilities::MarkAssetDirty(*Asset);
-#endif
+		AGX_WithEditorWrappers::MarkAssetDirty(*Asset);
 	}
 	else if (Instance != nullptr) // IsAsset
 	{
