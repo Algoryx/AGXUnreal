@@ -24,7 +24,7 @@ namespace AGX_CameraCMOSSensor_helpers
 			CleanBarrierName.IsEmpty() ? UAGX_CameraCMOSSensor::StaticClass()->GetName()
 									   : CleanBarrierName;
 		return FAGX_ObjectUtilities::SanitizeAndMakeNameUnique(
-			Context.Outer, FString::Printf(TEXT("CameraCMOSSensor_%s"), *BaseName),
+			Context.Outer, FString::Printf(TEXT("AGX_CameraCMOSSensor_%s"), *BaseName),
 			UAGX_CameraCMOSSensor::StaticClass());
 	}
 
