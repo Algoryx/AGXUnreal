@@ -180,13 +180,13 @@ namespace AGX_ImporterToEditor_helpers
 			return FAGX_ImportUtilities::GetImportLidarModelParametersDirectoryName();
 
 		if constexpr (std::is_same_v<T, UAGX_CameraPhotodetectorBase>)
-			return FAGX_ImportUtilities::GetImportCameraPhotodetectorDirectoryName();
+			return FAGX_ImportUtilities::GetImportCameraDirectoryName();
 
 		if constexpr (std::is_same_v<T, UAGX_CameraLensBase>)
-			return FAGX_ImportUtilities::GetImportCameraLensDirectoryName();
+			return FAGX_ImportUtilities::GetImportCameraDirectoryName();
 
 		if constexpr (std::is_same_v<T, UAGX_LensDistortionBase>)
-			return FAGX_ImportUtilities::GetImportLensDistortionDirectoryName();
+			return FAGX_ImportUtilities::GetImportCameraDirectoryName();
 
 		if constexpr (std::is_same_v<T, UAGX_SteeringParameters>)
 			return FAGX_ImportUtilities::GetImportSteeringParametersDirectoryName();
@@ -733,19 +733,13 @@ namespace AGX_ImporterToEditor_helpers
 				RootDirectory,
 				FAGX_ImportUtilities::GetImportLidarModelParametersDirectoryName())));
 
-		CollectForRemoval(FAGX_EditorUtilities::FindAssets<UAGX_CameraPhotodetectorBase>(
-			FPaths::Combine(
-				RootDirectory, FAGX_ImportUtilities::GetImportCameraPhotodetectorDirectoryName())));
-
-		CollectForRemoval(FAGX_EditorUtilities::FindAssets<UAGX_CameraLensBase>(
-			FPaths::Combine(
-				RootDirectory,
-				FAGX_ImportUtilities::GetImportCameraLensDirectoryName())));
-
-		CollectForRemoval(FAGX_EditorUtilities::FindAssets<UAGX_LensDistortionBase>(
-			FPaths::Combine(
-				RootDirectory,
-				FAGX_ImportUtilities::GetImportLensDistortionDirectoryName())));
+		const FString CameraDirectory =
+			FPaths::Combine(RootDirectory, FAGX_ImportUtilities::GetImportCameraDirectoryName());
+		CollectForRemoval(
+			FAGX_EditorUtilities::FindAssets<UAGX_CameraPhotodetectorBase>(CameraDirectory));
+		CollectForRemoval(FAGX_EditorUtilities::FindAssets<UAGX_CameraLensBase>(CameraDirectory));
+		CollectForRemoval(
+			FAGX_EditorUtilities::FindAssets<UAGX_LensDistortionBase>(CameraDirectory));
 
 		CollectForRemoval(FAGX_EditorUtilities::FindAssets<UAGX_SteeringParameters>(FPaths::Combine(
 			RootDirectory, FAGX_ImportUtilities::GetImportSteeringParametersDirectoryName())));
@@ -872,25 +866,20 @@ namespace AGX_ImporterToEditor_helpers
 			WriteAssetToDisk(RootDir, LidarModelParametersAssetType, *Lmp, *Context);
 		}
 
-		const FString LensDistortionAssetType =
-			FAGX_ImportUtilities::GetImportLensDistortionDirectoryName();
+		const FString CameraAssetType = FAGX_ImportUtilities::GetImportCameraDirectoryName();
 		for (const auto& [Guid, LensDistortion] : Context->LensDistortions)
 		{
-			WriteAssetToDisk(RootDir, LensDistortionAssetType, *LensDistortion, *Context);
+			WriteAssetToDisk(RootDir, CameraAssetType, *LensDistortion, *Context);
 		}
 
-		const FString CameraLensAssetType =
-			FAGX_ImportUtilities::GetImportCameraLensDirectoryName();
 		for (const auto& [Guid, Lens] : Context->CameraLenses)
 		{
-			WriteAssetToDisk(RootDir, CameraLensAssetType, *Lens, *Context);
+			WriteAssetToDisk(RootDir, CameraAssetType, *Lens, *Context);
 		}
 
-		const FString CameraCMOSSensorAssetType =
-			FAGX_ImportUtilities::GetImportCameraPhotodetectorDirectoryName();
 		for (const auto& [Guid, CMOSSensor] : Context->CameraPhotodetectors)
 		{
-			WriteAssetToDisk(RootDir, CameraCMOSSensorAssetType, *CMOSSensor, *Context);
+			WriteAssetToDisk(RootDir, CameraAssetType, *CMOSSensor, *Context);
 		}
 
 		const FString SteeringParametersAssetType =

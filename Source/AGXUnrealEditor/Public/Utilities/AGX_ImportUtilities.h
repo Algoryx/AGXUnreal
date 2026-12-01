@@ -116,9 +116,7 @@ public:
 	static FString GetImportRenderStaticMeshDirectoryName();
 	static FString GetImportShovelPropertiesDirectoryName();
 	static FString GetImportLidarModelParametersDirectoryName();
-	static FString GetImportCameraPhotodetectorDirectoryName();
-	static FString GetImportCameraLensDirectoryName();
-	static FString GetImportLensDistortionDirectoryName();
+	static FString GetImportCameraDirectoryName();
 	static FString GetImportSteeringParametersDirectoryName();
 	static FString GetImportTerrainWheelSettingsDirectoryName();
 	static FString GetImportTrackPropertiesDirectoryName();

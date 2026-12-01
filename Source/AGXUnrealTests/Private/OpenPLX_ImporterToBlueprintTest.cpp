@@ -720,9 +720,7 @@ public:
 		State.ExpectedCopiedOpenPLXFiles = {TEXT("sensors_color_camera.openplx")};
 		State.ExpectedImportedAssetsExcludingBaseBP = {
 			TEXT("Blueprint"),
-			TEXT("CameraLenses"),
-			TEXT("CameraPhotodetectors"),
-			TEXT("LensDistortions"),
+			TEXT("Camera"),
 			TEXT("BP_sensors_color_camera.uasset"),
 			TEXT("AGX_CameraCMOSSensor_cameralogic.uasset"),
 			TEXT("AGX_CameraLensSingleElement_cameralogic.uasset"),
