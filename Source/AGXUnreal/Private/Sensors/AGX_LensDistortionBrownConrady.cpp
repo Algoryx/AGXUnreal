@@ -25,7 +25,7 @@ namespace AGX_LensDistortionBrownConrady_helpers
 				? UAGX_LensDistortionBrownConrady::StaticClass()->GetName()
 				: CleanBarrierName;
 		return FAGX_ObjectUtilities::SanitizeAndMakeNameUnique(
-			Context.Outer, FString::Printf(TEXT("LensDistortionBrownConrady_%s"), *BaseName),
+			Context.Outer, FString::Printf(TEXT("AGX_LensDistortionBrownConrady_%s"), *BaseName),
 			UAGX_LensDistortionBrownConrady::StaticClass());
 	}
 }

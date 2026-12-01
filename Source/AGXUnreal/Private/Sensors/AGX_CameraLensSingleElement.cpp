@@ -25,7 +25,7 @@ namespace AGX_CameraLensSingleElement_helpers
 			CleanBarrierName.IsEmpty() ? UAGX_CameraLensSingleElement::StaticClass()->GetName()
 									   : CleanBarrierName;
 		return FAGX_ObjectUtilities::SanitizeAndMakeNameUnique(
-			Context.Outer, FString::Printf(TEXT("CameraLensSingleElement_%s"), *BaseName),
+			Context.Outer, FString::Printf(TEXT("AGX_CameraLensSingleElement_%s"), *BaseName),
 			UAGX_CameraLensSingleElement::StaticClass());
 	}
 

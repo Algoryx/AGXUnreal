@@ -725,8 +725,8 @@ public:
 			TEXT("LensDistortions"),
 			TEXT("BP_sensors_color_camera.uasset"),
 			TEXT("AGX_CameraCMOSSensor_cameralogic.uasset"),
-			TEXT("CameraLensSingleElement_cameralogic.uasset"),
-			TEXT("LensDistortionBrownConrady_cameralogic.uasset")};
+			TEXT("AGX_CameraLensSingleElement_cameralogic.uasset"),
+			TEXT("AGX_LensDistortionBrownConrady_cameralogic.uasset")};
 	}
 
 protected:
