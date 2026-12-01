@@ -4,7 +4,13 @@
 
 // AGX Dynamics for Unreal includes.
 #include "AGX_Check.h"
+#include "BarrierOnly/AGXTypeConversions.h"
 #include "Sensors/SensorRef.h"
+
+// AGX Dynamics includes.
+#include "BeginAGXIncludes.h"
+#include <agxSensor/LensDistortion.h>
+#include "EndAGXIncludes.h"
 
 FLensDistortionBarrier::FLensDistortionBarrier()
 	: NativeRef(std::make_shared<FLensDistortionRef>())
@@ -38,4 +44,10 @@ const FLensDistortionRef* FLensDistortionBarrier::GetNative() const
 void FLensDistortionBarrier::ReleaseNative()
 {
 	NativeRef->Native = nullptr;
+}
+
+FVector2D FLensDistortionBarrier::GetDistortedPoint(const FVector2D& Point) const
+{
+	check(HasNative());
+	return Convert(NativeRef->Native->getDistortedPoint(Convert(Point)));
 }

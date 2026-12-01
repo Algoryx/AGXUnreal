@@ -346,21 +346,6 @@ namespace AGX_CameraSensorComponent_helpers
 		return LensBarrier->GetLensDistortionBrownConrady();
 	}
 
-	FVector2D GetDistortedPoint(
-		const FVector2D& Point, double K1, double K2, double K3, double P1, double P2)
-	{
-		const double X = Point.X;
-		const double Y = Point.Y;
-		const double R2 = X * X + Y * Y;
-		const double R4 = R2 * R2;
-		const double R6 = R4 * R2;
-		const double Radial = 1.0 + K1 * R2 + K2 * R4 + K3 * R6;
-
-		return FVector2D(
-			X * Radial + 2.0 * P1 * X * Y + P2 * (R2 + 2.0 * X * X),
-			Y * Radial + P1 * (R2 + 2.0 * Y * Y) + 2.0 * P2 * X * Y);
-	}
-
 	FVector4 CalculateBrownConradyJacobian(
 		const FVector2D& Point, double K1, double K2, double K3, double P1, double P2)
 	{
@@ -404,7 +389,7 @@ namespace AGX_CameraSensorComponent_helpers
 					continue;
 
 				const FVector2D Point(static_cast<double>(X), static_cast<double>(Y));
-				const FVector2D DistortedPoint = GetDistortedPoint(Point, K1, K2, K3, P1, P2);
+				const FVector2D DistortedPoint = LensDistortion->GetDistortedPoint(Point);
 				if (!FMath::IsFinite(DistortedPoint.X) || !FMath::IsFinite(DistortedPoint.Y))
 				{
 					return false;

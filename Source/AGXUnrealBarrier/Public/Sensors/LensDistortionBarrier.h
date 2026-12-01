@@ -23,6 +23,12 @@ struct AGXUNREALBARRIER_API FLensDistortionBarrier
 	const FLensDistortionRef* GetNative() const;
 	void ReleaseNative();
 
+	/**
+	 * Calculate the distorted point in the normalized projection plane.
+	 * Input and output coordinates are dimensionless.
+	 */
+	FVector2D GetDistortedPoint(const FVector2D& Point) const;
+
 protected:
 	std::shared_ptr<FLensDistortionRef> NativeRef;
 };
