@@ -11,6 +11,7 @@
 #include "ROS2/ROS2Conversions.h"
 #include "Sensors/CameraOutputColorBarrier.h"
 #include "Utilities/ROS2Utilities.h"
+#include "Utilities/ROS2UtilitiesInternal.h"
 
 // Standard library includes.
 #include <limits>
