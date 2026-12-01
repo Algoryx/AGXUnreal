@@ -532,16 +532,41 @@ namespace OpenPLXSignalHandler_helpers
 	bool InterfaceWriteUnsignedIntegerAsSigned(
 		openplx::HeapControlInterface& Interface, const std::string& Name, int64_t Value)
 	{
-		return Value >= 0 &&
-			   InterfaceWriteUnsignedInteger(Interface, Name, static_cast<uint64_t>(Value));
+		if (Value < 0)
+		{
+			UE_LOG(
+				LogAGX, Warning,
+				TEXT(
+					"OpenPLX Signal Handler: Cannot write negative value %lld to unsigned integer "
+					"input '%s'."),
+				static_cast<long long>(Value), UTF8_TO_TCHAR(Name.c_str()));
+			return false;
+		}
+		return InterfaceWriteUnsignedInteger(Interface, Name, static_cast<uint64_t>(Value));
 	}
 
 	TOptional<int64_t> InterfaceReadUnsignedIntegerAsSigned(
 		openplx::HeapControlInterface& Interface, const std::string& Name)
 	{
 		const TOptional<uint64_t> Value = InterfaceReadUnsignedInteger(Interface, Name);
-		if (!Value || *Value > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
+		if (!Value)
+		{
+			UE_LOG(
+				LogAGX, Warning,
+				TEXT("OpenPLX Signal Handler: Could not read unsigned integer output '%s'."),
+				UTF8_TO_TCHAR(Name.c_str()));
 			return {};
+		}
+		if (*Value > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
+		{
+			UE_LOG(
+				LogAGX, Warning,
+				TEXT(
+					"OpenPLX Signal Handler: Cannot receive unsigned integer value %llu from "
+					"output '%s' as a signed 64-bit integer because it exceeds the signed range."),
+				static_cast<unsigned long long>(*Value), UTF8_TO_TCHAR(Name.c_str()));
+			return {};
+		}
 		return static_cast<int64_t>(*Value);
 	}
 
@@ -1362,9 +1387,18 @@ bool FOpenPLXSignalHandler::ReceiveLidarOutput(
 		return false;
 	}
 
-	if (!OpenPLXSignalHandler_helpers::CanUseConversion(Output, bConvertUnits) ||
-		FOpenPLX_Utilities::GetResolvedValueLayout(Output) != EOpenPLX_ValueLayout::Lidar)
+	if (!OpenPLXSignalHandler_helpers::CanUseConversion(Output, bConvertUnits))
 		return false;
+	if (FOpenPLX_Utilities::GetResolvedValueLayout(Output) != EOpenPLX_ValueLayout::Lidar)
+	{
+		UE_LOG(
+			LogAGX, Warning,
+			TEXT(
+				"OpenPLX Signal Handler: Cannot receive Lidar output '%s' ('%s') because its "
+				"value layout is not Lidar."),
+			*Output.Name.ToString(), *Output.Alias.ToString());
+		return false;
+	}
 
 	OutOutput = FOpenPLXLidarOutputView();
 	OutOutput.GetNative()->bConvertUnits = bConvertUnits;
@@ -1400,9 +1434,18 @@ bool FOpenPLXSignalHandler::ReceiveIMUOutput(
 		return false;
 	}
 
-	if (!OpenPLXSignalHandler_helpers::CanUseConversion(Output, bConvertUnits) ||
-		FOpenPLX_Utilities::GetResolvedValueLayout(Output) != EOpenPLX_ValueLayout::IMU)
+	if (!OpenPLXSignalHandler_helpers::CanUseConversion(Output, bConvertUnits))
 		return false;
+	if (FOpenPLX_Utilities::GetResolvedValueLayout(Output) != EOpenPLX_ValueLayout::IMU)
+	{
+		UE_LOG(
+			LogAGX, Warning,
+			TEXT(
+				"OpenPLX Signal Handler: Cannot receive IMU output '%s' ('%s') because its "
+				"value layout is not IMU."),
+			*Output.Name.ToString(), *Output.Alias.ToString());
+		return false;
+	}
 
 	OutOutput = FOpenPLXIMUOutputView();
 	OutOutput.GetNative()->bConvertUnits = bConvertUnits;
