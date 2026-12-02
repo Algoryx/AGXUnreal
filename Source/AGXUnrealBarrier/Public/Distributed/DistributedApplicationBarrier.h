@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Delegates/Delegate.h"
 #include "Distributed/AGX_DistributedEnums.h"
 #include "RigidBodyBarrier.h"
 
@@ -61,6 +62,20 @@ struct AGXUNREALBARRIER_API FAGXDistributedEvent
 	FAGXDistributedSignalValue SignalValue {0.0};
 };
 
+/** Native objects created for an entity. Extend this as more object types are supported. */
+struct AGXUNREALBARRIER_API FAGXDistributedSpawnEntityResult
+{
+	/** Success is independent of whether the entity has any rigid bodies. */
+	bool bSucceeded {false};
+	/** Each body must have a native representation before the callback returns. */
+	TArray<FRigidBodyBarrier> Bodies;
+};
+
+/** Invoked synchronously on the game thread while processing a new native entity. */
+DECLARE_DELEGATE_RetVal_OneParam(
+	FAGXDistributedSpawnEntityResult, FAGXDistributedSpawnEntityCallback,
+	const FAGXDistributedEvent&);
+
 /** Owns the native AGX Distributed client without exposing AGX headers to AGXUnreal. */
 class AGXUNREALBARRIER_API FDistributedApplicationBarrier
 {
@@ -72,8 +87,12 @@ public:
 	FDistributedApplicationBarrier& operator=(const FDistributedApplicationBarrier&) = delete;
 
 	bool Initialize(FSimulationBarrier& Simulation, const FString& ZenohEndpoint);
+	void SetSpawnEntityCallback(FAGXDistributedSpawnEntityCallback Callback);
 	/** Start asynchronous connection and world loading from the game thread. */
-	void StartAndLoad(int32 TimeoutSeconds = 60);
+	void StartAndLoad(const FString& NodeIdentity = FString(), int32 StartTimeout = 60);
+	/** Run native pre-collision processing on the game thread, including while physics is paused.
+	 */
+	void TriggerAllProcessing();
 	void Poll(TArray<FAGXDistributedEvent>& OutEvents);
 	bool IsReady() const;
 	FString GetNodeId() const;

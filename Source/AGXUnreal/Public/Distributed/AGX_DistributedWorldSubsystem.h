@@ -190,7 +190,8 @@ private:
 	TMap<uint64, TArray<EAGX_MotionControl>> OriginalMotionControls;
 	void CollectAndSendEntityUpdates(double TimeStamp);
 	void HandleEvent(const FAGXDistributedEvent& Event);
-	void HandleSpawnEntityEvent(const FAGXDistributedEvent& Event);
+	FAGXDistributedSpawnEntityResult HandleSpawnEntityEvent(const FAGXDistributedEvent& Event);
+	FAGXDistributedSpawnEntityResult CollectSpawnedEntityObjects(uint64 EntityId, AActor& Actor);
 	void ApplyControlSignals(
 		uint64 EntityId, const TMap<FName, FAGXDistributedSignalValue>& Signals);
 	UOpenPLX_SignalHandlerComponent* FindSignalHandler(
@@ -216,7 +217,7 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UAGX_DistributedScenarioAsset> Scenario;
 
-	FDistributedApplicationBarrier Client;
+	FDistributedApplicationBarrier Barrier;
 	bool bInitializationAttempted {false};
 	bool bSimulationRunning {false};
 	bool bShutdownRequested {false};

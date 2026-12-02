@@ -6,6 +6,8 @@
 #include "AGX_LogCategory.h"
 #include "BarrierOnly/AGXRefs.h"
 #include "BarrierOnly/AGXTypeConversions.h"
+#include "Distributed/DistributedEventQueue.h"
+#include "Distributed/UnrealApplicationLayer.h"
 #include "OpenPLX/OpenPLX_Inputs.h"
 #include "SimulationBarrier.h"
 #include "Utilities/OpenPLXSignalConversions.h"
@@ -19,10 +21,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <future>
 #include <limits>
-#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -291,33 +293,10 @@ namespace
 		return true;
 	}
 
-	struct FEventQueue
-	{
-		void Push(FAGXDistributedEvent Event)
-		{
-			std::lock_guard<std::mutex> Lock(Mutex);
-			Events.emplace_back(std::move(Event));
-		}
-
-		void Drain(TArray<FAGXDistributedEvent>& OutEvents)
-		{
-			std::vector<FAGXDistributedEvent> Ready;
-			{
-				std::lock_guard<std::mutex> Lock(Mutex);
-				Ready.swap(Events);
-			}
-			for (FAGXDistributedEvent& Event : Ready)
-				OutEvents.Add(MoveTemp(Event));
-		}
-
-		std::mutex Mutex;
-		std::vector<FAGXDistributedEvent> Events;
-	};
-
-	class FUnrealApplicationLayer final : public agxDistributed::Client
+	class FUnrealApplicationLayer_Old final : public agxDistributed::Client
 	{
 	public:
-		FUnrealApplicationLayer(
+		FUnrealApplicationLayer_Old(
 			agxSDK::Simulation& Simulation, const agxDistributed::Node::Config& Config,
 			std::shared_ptr<FEventQueue> InEvents)
 			: Client(Config)
@@ -326,7 +305,7 @@ namespace
 		{
 		}
 
-		~FUnrealApplicationLayer() override
+		~FUnrealApplicationLayer_Old() override
 		{
 			closeSession();
 		}
@@ -688,7 +667,7 @@ struct FDistributedApplicationBarrier::FImpl
 		const FString& Path, EAGX_DistributedAssetType Type)
 	{
 		const auto NativeType = Convert(Type);
-		const auto& Scenario = Native->getScenarioInfo();
+		const auto& Scenario = NativeOld->getScenarioInfo();
 		if (const auto Id = Scenario.findAssetId(TCHAR_TO_UTF8(*Path)))
 		{
 			if (Scenario.getAssetType(*Id) != NativeType)
@@ -707,7 +686,7 @@ struct FDistributedApplicationBarrier::FImpl
 		{
 			agxUtil::freeContainerMemory(NativePath);
 		};
-		auto Future = Native->registerAsset(std::move(NativePath), NativeType).share();
+		auto Future = NativeOld->registerAsset(std::move(NativePath), NativeType).share();
 		RegisteringAssets.push_back({Path, Type, Future});
 		return Future;
 	}
@@ -720,6 +699,7 @@ struct FDistributedApplicationBarrier::FImpl
 		FGuid RequestId;
 	};
 
+	agx::ref_ptr<FUnrealApplicationLayer_Old> NativeOld;
 	agx::ref_ptr<FUnrealApplicationLayer> Native;
 	std::shared_ptr<FEventQueue> Events {std::make_shared<FEventQueue>()};
 	std::future<void> StartFuture;
@@ -751,7 +731,7 @@ FDistributedApplicationBarrier::~FDistributedApplicationBarrier()
 bool FDistributedApplicationBarrier::Initialize(
 	FSimulationBarrier& Simulation, const FString& ZenohEndpoint)
 {
-	if (!Simulation.HasNative() || Impl->Native != nullptr)
+	if (!Simulation.HasNative() || Impl->NativeOld != nullptr)
 		return false;
 
 	try
@@ -765,6 +745,8 @@ bool FDistributedApplicationBarrier::Initialize(
 			Config.addSetting(std::string("scouting/multicast/enabled"), std::string("false"));
 		}
 
+		Impl->NativeOld =
+			new FUnrealApplicationLayer_Old(*Simulation.GetNative()->Native, Config, Impl->Events);
 		Impl->Native =
 			new FUnrealApplicationLayer(*Simulation.GetNative()->Native, Config, Impl->Events);
 		return true;
@@ -778,14 +760,22 @@ bool FDistributedApplicationBarrier::Initialize(
 	}
 }
 
-void FDistributedApplicationBarrier::StartAndLoad(int32 TimeoutSeconds)
+void FDistributedApplicationBarrier::SetSpawnEntityCallback(
+	FAGXDistributedSpawnEntityCallback Callback)
+{
+	check(IsInGameThread());
+	if (Impl->Native != nullptr)
+		Impl->Native->SetSpawnEntityCallback(MoveTemp(Callback));
+}
+
+void FDistributedApplicationBarrier::StartAndLoad(const FString& NodeIdentity, int32 StartTimeout)
 {
 	check(IsInGameThread());
 	if (Impl->Native == nullptr || Impl->bReady || Impl->StartFuture.valid())
 		return;
 	try
 	{
-		Impl->StartFuture = Impl->Native->startAndLoad("", FMath::Max(0, TimeoutSeconds));
+		Impl->StartFuture = Impl->Native->StartAndLoad(NodeIdentity, StartTimeout);
 	}
 	catch (const std::exception& Error)
 	{
@@ -794,6 +784,21 @@ void FDistributedApplicationBarrier::StartAndLoad(int32 TimeoutSeconds)
 		Event.Message = FString(UTF8_TO_TCHAR(Error.what()));
 		Impl->Events->Push(MoveTemp(Event));
 	}
+}
+
+void FDistributedApplicationBarrier::TriggerAllProcessing()
+{
+	check(IsInGameThread());
+	if (!Impl->bReady || Impl->Native == nullptr)
+		return;
+
+	Impl->Native->setLocalSimulationTime(Impl->Native->getSimulation()->getTimeStamp());
+	Impl->Native->triggerNewEntitiesProcessing();
+	Impl->Native->triggerIncomingEntityUpdatesProcessing();
+	Impl->Native->triggerSimulationAuthorityProcessing();
+	Impl->Native->triggerStaleDataProcessing();
+	Impl->Native->triggerSignalProcessing();
+	Impl->Native->triggerControlMessageProcessing();
 }
 
 void FDistributedApplicationBarrier::Poll(TArray<FAGXDistributedEvent>& OutEvents)
@@ -860,7 +865,7 @@ void FDistributedApplicationBarrier::Poll(TArray<FAGXDistributedEvent>& OutEvent
 			};
 			Impl->Spawns.push_back(
 				{It->Path, FGuid(),
-				 Impl->Native->requestEntitySpawn(
+				 Impl->NativeOld->requestEntitySpawn(
 					 std::move(NativePath), Convert(It->Transform), "", It->bPossess)});
 		}
 		catch (const std::exception& Error)
@@ -957,8 +962,8 @@ void FDistributedApplicationBarrier::Poll(TArray<FAGXDistributedEvent>& OutEvent
 	}
 	PollAssignments(Impl->Possessions, EAGXDistributedEventType::PossessionResult);
 	PollAssignments(Impl->Authorities, EAGXDistributedEventType::SimulationAuthorityResult);
-	if (Impl->bReady && Impl->Native != nullptr)
-		Impl->Native->PollEvents(OutEvents);
+	if (Impl->bReady && Impl->NativeOld != nullptr)
+		Impl->NativeOld->PollEvents(OutEvents);
 	else
 		Impl->Events->Drain(OutEvents);
 }
@@ -970,8 +975,8 @@ bool FDistributedApplicationBarrier::IsReady() const
 
 FString FDistributedApplicationBarrier::GetNodeId() const
 {
-	if (Impl->Native != nullptr)
-		return FString(UTF8_TO_TCHAR(Impl->Native->getNodeId().getId().c_str()));
+	if (Impl->NativeOld != nullptr)
+		return FString(UTF8_TO_TCHAR(Impl->NativeOld->getNodeId().getId().c_str()));
 	return {};
 }
 
@@ -979,7 +984,7 @@ bool FDistributedApplicationBarrier::ResolveAsset(const FString& Path, uint64& O
 {
 	if (!IsReady())
 		return false;
-	auto Id = Impl->Native->getScenarioInfo().findAssetId(TCHAR_TO_UTF8(*Path));
+	auto Id = Impl->NativeOld->getScenarioInfo().findAssetId(TCHAR_TO_UTF8(*Path));
 	if (!Id.has_value())
 		return false;
 	OutId = Id->getId();
@@ -1012,7 +1017,7 @@ FString FDistributedApplicationBarrier::GetScenarioId() const
 {
 	if (!IsReady())
 		return {};
-	std::string NativeId = Impl->Native->getScenarioInfo().getScenarioId();
+	std::string NativeId = Impl->NativeOld->getScenarioInfo().getScenarioId();
 	ON_SCOPE_EXIT
 	{
 		agxUtil::freeContainerMemory(NativeId);
@@ -1041,7 +1046,7 @@ bool FDistributedApplicationBarrier::EnsureEntity(
 		};
 		Impl->Spawns.push_back(
 			{FString(), RequestId,
-			 Impl->Native->ensureEntity(
+			 Impl->NativeOld->ensureEntity(
 				 agxDistributed::AssetId(AssetId), Convert(Transform), std::move(ObjectKeyAGX),
 				 std::move(InterestIdAGX))});
 		return true;
@@ -1072,7 +1077,7 @@ bool FDistributedApplicationBarrier::ReleaseInterest(
 			agxUtil::freeContainerMemory(InterestIdAGX);
 		};
 		Impl->Releases.push_back(
-			{RequestId, Impl->Native->releaseEntityInterest(
+			{RequestId, Impl->NativeOld->releaseEntityInterest(
 							std::move(ObjectKeyAGX), std::move(InterestIdAGX))});
 		return true;
 	}
@@ -1093,7 +1098,7 @@ bool FDistributedApplicationBarrier::RequestSpawn(
 		// The legacy string API has no category argument. Preserve a known category;
 		// previously unknown assets use the native registration default, Possessable.
 		auto Type = EAGX_DistributedAssetType::Possessable;
-		const auto& Scenario = Impl->Native->getScenarioInfo();
+		const auto& Scenario = Impl->NativeOld->getScenarioInfo();
 		if (const auto Id = Scenario.findAssetId(TCHAR_TO_UTF8(*AssetPath)))
 			Type = Convert(Scenario.getAssetType(*Id));
 		Impl->LegacySpawns.push_back(
@@ -1124,7 +1129,7 @@ bool FDistributedApplicationBarrier::RequestPossession(
 	{
 		Impl->Possessions.push_back(
 			{EntityId, bPossess,
-			 Impl->Native->agxDistributed::Client::requestPossession(
+			 Impl->NativeOld->agxDistributed::Client::requestPossession(
 				 agxDistributed::EntityId(EntityId), bPossess),
 			 RequestId});
 		return true;
@@ -1141,8 +1146,8 @@ bool FDistributedApplicationBarrier::RequestPossession(
 bool FDistributedApplicationBarrier::IsPossessed(uint64 EntityId) const
 {
 	check(IsInGameThread());
-	return IsReady() && Impl->Native != nullptr && EntityId != MAX_uint64 &&
-		   Impl->Native->isPossessed(agxDistributed::EntityId(EntityId));
+	return IsReady() && Impl->NativeOld != nullptr && EntityId != MAX_uint64 &&
+		   Impl->NativeOld->isPossessed(agxDistributed::EntityId(EntityId));
 }
 
 bool FDistributedApplicationBarrier::RequestSimulationAuthority(
@@ -1159,7 +1164,7 @@ bool FDistributedApplicationBarrier::RequestSimulationAuthority(
 	{
 		Impl->Authorities.push_back(
 			{EntityId, bSimulate,
-			 Impl->Native->agxDistributed::Client::requestSimulationAuthority(
+			 Impl->NativeOld->agxDistributed::Client::requestSimulationAuthority(
 				 agxDistributed::EntityId(EntityId), bSimulate),
 			 RequestId});
 		return true;
@@ -1184,7 +1189,7 @@ bool FDistributedApplicationBarrier::RouteSignal(
 		const auto NativeValue = ConvertControlInputToNative(Input, Value);
 		if (!NativeValue.IsSet())
 			return false;
-		Impl->Native->routeSignal(
+		Impl->NativeOld->routeSignal(
 			agxDistributed::EntityId(EntityId), std::string(TCHAR_TO_UTF8(*Input.Name.ToString())),
 			*NativeValue);
 		return true;
@@ -1231,31 +1236,32 @@ TOptional<FAGXDistributedSignalValue> FDistributedApplicationBarrier::ConvertInc
 TArray<uint64> FDistributedApplicationBarrier::GetSimulatedEntities() const
 {
 	check(IsInGameThread());
-	if (!IsReady() || Impl->Native == nullptr)
+	if (!IsReady() || Impl->NativeOld == nullptr)
 		return {};
-	return Impl->Native->GetSimulatedEntities();
+	return Impl->NativeOld->GetSimulatedEntities();
 }
 
 void FDistributedApplicationBarrier::RegisterEntityBodies(
 	uint64 EntityId, const TArray<FRigidBodyBarrier>& Bodies)
 {
 	check(IsInGameThread());
-	if (IsReady() && Impl->Native != nullptr)
-		Impl->Native->RegisterEntityBodies(EntityId, Bodies);
+	if (IsReady() && Impl->NativeOld != nullptr)
+		Impl->NativeOld->RegisterEntityBodies(EntityId, Bodies);
 }
 
 void FDistributedApplicationBarrier::SendEntityUpdates(
 	const TMap<uint64, TArray<FRigidBodyBarrier>>& EntityBodies)
 {
 	check(IsInGameThread());
-	if (IsReady() && Impl->Native != nullptr)
-		Impl->Native->SendEntityUpdates(EntityBodies);
+	if (IsReady() && Impl->NativeOld != nullptr)
+		Impl->NativeOld->SendEntityUpdates(EntityBodies);
 }
 
 void FDistributedApplicationBarrier::Shutdown()
 {
 	if (Impl->Native != nullptr)
 	{
+		Impl->Native->SetSpawnEntityCallback(FAGXDistributedSpawnEntityCallback());
 		Impl->Native->shutdownApplicationLayer();
 		Impl->Native = nullptr;
 	}
@@ -1274,7 +1280,7 @@ bool FDistributedApplicationBarrier::FindWorldObject(
 {
 	if (!IsReady())
 		return false;
-	const auto Id = Impl->Native->findWorldObject(TCHAR_TO_UTF8(*ObjectKey));
+	const auto Id = Impl->NativeOld->findWorldObject(TCHAR_TO_UTF8(*ObjectKey));
 	if (!Id.has_value())
 		return false;
 	OutEntityId = Id->getId();

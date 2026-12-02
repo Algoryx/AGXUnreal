@@ -69,17 +69,23 @@ void UAGX_DistributedWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		return;
 	}
 
-	if (Client.Initialize(*Simulation->GetNative(), Scenario->ZenohEndpoint))
+	if (Barrier.Initialize(*Simulation->GetNative(), Scenario->ZenohEndpoint))
 	{
+		Barrier.SetSpawnEntityCallback(
+			FAGXDistributedSpawnEntityCallback::CreateUObject(
+				this, &ThisClass::HandleSpawnEntityEvent));
 		UE_LOG(
 			LogAGX, Log, TEXT("Starting AGX Distributed client; endpoint: %s"),
 			Scenario->ZenohEndpoint.IsEmpty() ? TEXT("default discovery")
 											  : *Scenario->ZenohEndpoint);
 		BoundSimulation = Simulation;
+
+		// TODO Distributed refactor: remove this
 		PostStepHandle =
 			FAGX_InternalDelegateAccessor::GetOnPostStepForwardInternal(*Simulation)
 				.AddUObject(this, &UAGX_DistributedWorldSubsystem::CollectAndSendEntityUpdates);
-		Client.StartAndLoad();
+
+		Barrier.StartAndLoad();
 	}
 }
 
@@ -96,6 +102,7 @@ void UAGX_DistributedWorldSubsystem::ShutdownClient()
 {
 	if (UAGX_Simulation* Simulation = BoundSimulation.Get())
 	{
+		// TODO Distributed refactor: remove
 		FAGX_InternalDelegateAccessor::GetOnPostStepForwardInternal(*Simulation)
 			.Remove(PostStepHandle);
 	}
@@ -127,7 +134,7 @@ void UAGX_DistributedWorldSubsystem::ShutdownClient()
 	DeferredControlSignals.Reset();
 	OriginalMotionControls.Reset();
 	bSimulationRunning = false;
-	Client.Shutdown();
+	Barrier.Shutdown();
 	EntityActors.Reset();
 	ActorSignalRerouters.Reset();
 	CachedSignalHandlers.Reset();
@@ -139,11 +146,11 @@ void UAGX_DistributedWorldSubsystem::CollectAndSendEntityUpdates(double TimeStam
 {
 	check(IsInGameThread());
 	(void) TimeStamp;
-	if (bShutdownRequested || !Client.IsReady())
+	if (bShutdownRequested || !Barrier.IsReady())
 		return;
 
 	TMap<uint64, TArray<FRigidBodyBarrier>> EntityBodies;
-	for (uint64 EntityId : Client.GetSimulatedEntities())
+	for (uint64 EntityId : Barrier.GetSimulatedEntities())
 	{
 		auto ReportError = [this, EntityId](const TCHAR* Reason)
 		{
@@ -189,7 +196,7 @@ void UAGX_DistributedWorldSubsystem::CollectAndSendEntityUpdates(double TimeStam
 			ReportedSendErrors.Remove(EntityId);
 		}
 	}
-	Client.SendEntityUpdates(EntityBodies);
+	Barrier.SendEntityUpdates(EntityBodies);
 }
 
 void UAGX_DistributedWorldSubsystem::Tick(float DeltaTime)
@@ -198,8 +205,12 @@ void UAGX_DistributedWorldSubsystem::Tick(float DeltaTime)
 	if (Scenario == nullptr || bShutdownRequested)
 		return;
 
+	Barrier.TriggerAllProcessing();
+	if (bShutdownRequested)
+		return;
+
 	TArray<FAGXDistributedEvent> Events;
-	Client.Poll(Events);
+	Barrier.Poll(Events);
 	for (const FAGXDistributedEvent& Event : Events)
 	{
 		if (Event.Type == EAGXDistributedEventType::SpawnEntity)
@@ -250,10 +261,10 @@ void UAGX_DistributedWorldSubsystem::Tick(float DeltaTime)
 	}
 	ProcessSpawnRequests();
 
-	if (bInitializationAttempted && !Client.IsReady() &&
+	if (bInitializationAttempted && !Barrier.IsReady() &&
 		FPlatformTime::Seconds() >= NextStartAttemptTime)
 	{
-		Client.StartAndLoad();
+		Barrier.StartAndLoad();
 		NextStartAttemptTime = FPlatformTime::Seconds() + 5.0;
 	}
 }
@@ -275,12 +286,12 @@ bool UAGX_DistributedWorldSubsystem::RequestSpawn(
 	{
 		return false;
 	}
-	return Client.RequestSpawn(AssetPath, Transform, bPossess);
+	return Barrier.RequestSpawn(AssetPath, Transform, bPossess);
 }
 
 bool UAGX_DistributedWorldSubsystem::RequestPossession(int64 EntityId, bool bPossess)
 {
-	return EntityId >= 0 && Client.RequestPossession(static_cast<uint64>(EntityId), bPossess);
+	return EntityId >= 0 && Barrier.RequestPossession(static_cast<uint64>(EntityId), bPossess);
 }
 
 FGuid UAGX_DistributedWorldSubsystem::RequestActorPossession(
@@ -288,10 +299,10 @@ FGuid UAGX_DistributedWorldSubsystem::RequestActorPossession(
 {
 	check(IsInGameThread());
 	int64 EntityId = -1;
-	if (bShutdownRequested || !Client.IsReady() || !GetEntityIdForActor(Entity, EntityId))
+	if (bShutdownRequested || !Barrier.IsReady() || !GetEntityIdForActor(Entity, EntityId))
 		return FGuid();
 	const FGuid RequestId = FGuid::NewGuid();
-	if (!Client.RequestPossession(static_cast<uint64>(EntityId), bPossess, RequestId))
+	if (!Barrier.RequestPossession(static_cast<uint64>(EntityId), bPossess, RequestId))
 		return FGuid();
 	PossessionRequests.Add(RequestId, {Entity, MoveTemp(Callback)});
 	return RequestId;
@@ -316,7 +327,7 @@ void UAGX_DistributedWorldSubsystem::CompletePossession(const FAGXDistributedEve
 
 bool UAGX_DistributedWorldSubsystem::IsPossessed(int64 EntityId) const
 {
-	return EntityId >= 0 && Client.IsPossessed(static_cast<uint64>(EntityId));
+	return EntityId >= 0 && Barrier.IsPossessed(static_cast<uint64>(EntityId));
 }
 
 bool UAGX_DistributedWorldSubsystem::GetEntityIdForActor(const AActor* Actor, int64& EntityId) const
@@ -339,7 +350,7 @@ bool UAGX_DistributedWorldSubsystem::GetEntityIdForActor(const AActor* Actor, in
 bool UAGX_DistributedWorldSubsystem::RequestSimulationAuthority(int64 EntityId, bool bSimulate)
 {
 	return EntityId >= 0 &&
-		   Client.RequestSimulationAuthority(static_cast<uint64>(EntityId), bSimulate);
+		   Barrier.RequestSimulationAuthority(static_cast<uint64>(EntityId), bSimulate);
 }
 
 bool UAGX_DistributedWorldSubsystem::TryGetActorPossession(
@@ -347,9 +358,9 @@ bool UAGX_DistributedWorldSubsystem::TryGetActorPossession(
 {
 	bHasPossession = false;
 	int64 EntityId = -1;
-	if (bShutdownRequested || !Client.IsReady() || !GetEntityIdForActor(Actor, EntityId))
+	if (bShutdownRequested || !Barrier.IsReady() || !GetEntityIdForActor(Actor, EntityId))
 		return false;
-	bHasPossession = Client.IsPossessed(static_cast<uint64>(EntityId));
+	bHasPossession = Barrier.IsPossessed(static_cast<uint64>(EntityId));
 	return true;
 }
 
@@ -358,9 +369,10 @@ bool UAGX_DistributedWorldSubsystem::TryGetActorSimulationAuthority(
 {
 	bHasSimulationAuthority = false;
 	int64 EntityId = -1;
-	if (bShutdownRequested || !Client.IsReady() || !GetEntityIdForActor(Actor, EntityId))
+	if (bShutdownRequested || !Barrier.IsReady() || !GetEntityIdForActor(Actor, EntityId))
 		return false;
-	bHasSimulationAuthority = Client.GetSimulatedEntities().Contains(static_cast<uint64>(EntityId));
+	bHasSimulationAuthority =
+		Barrier.GetSimulatedEntities().Contains(static_cast<uint64>(EntityId));
 	return true;
 }
 
@@ -369,10 +381,10 @@ FGuid UAGX_DistributedWorldSubsystem::RequestActorSimulationAuthority(
 {
 	check(IsInGameThread());
 	int64 EntityId = -1;
-	if (bShutdownRequested || !Client.IsReady() || !GetEntityIdForActor(Entity, EntityId))
+	if (bShutdownRequested || !Barrier.IsReady() || !GetEntityIdForActor(Entity, EntityId))
 		return FGuid();
 	const FGuid RequestId = FGuid::NewGuid();
-	if (!Client.RequestSimulationAuthority(static_cast<uint64>(EntityId), bSimulate, RequestId))
+	if (!Barrier.RequestSimulationAuthority(static_cast<uint64>(EntityId), bSimulate, RequestId))
 		return FGuid();
 	SimulationAuthorityRequests.Add(RequestId, {Entity, MoveTemp(Callback)});
 	return RequestId;
@@ -417,12 +429,12 @@ bool UAGX_DistributedWorldSubsystem::RouteSignalValue(
 	int64 EntityId, const FOpenPLX_Input& Input, const FAGXDistributedSignalValue& Value)
 {
 	check(IsInGameThread());
-	return EntityId >= 0 && Client.RouteSignal(static_cast<uint64>(EntityId), Input, Value);
+	return EntityId >= 0 && Barrier.RouteSignal(static_cast<uint64>(EntityId), Input, Value);
 }
 
 bool UAGX_DistributedWorldSubsystem::IsConnected() const
 {
-	return Client.IsReady();
+	return Barrier.IsReady();
 }
 
 void UAGX_DistributedWorldSubsystem::HandleEvent(const FAGXDistributedEvent& Event)
@@ -449,7 +461,7 @@ void UAGX_DistributedWorldSubsystem::HandleEvent(const FAGXDistributedEvent& Eve
 				ApplySimulationAuthority(Event.EntityId);
 			break;
 		case EAGXDistributedEventType::StaleEntityState:
-			if (!Client.GetSimulatedEntities().Contains(Event.EntityId))
+			if (!Barrier.GetSimulatedEntities().Contains(Event.EntityId))
 				if (const auto* Entry = EntityActors.Find(Event.EntityId))
 					if (AActor* Actor = Entry->Get())
 					{
@@ -581,13 +593,16 @@ void UAGX_DistributedWorldSubsystem::HandleEvent(const FAGXDistributedEvent& Eve
 	}
 }
 
-void UAGX_DistributedWorldSubsystem::HandleSpawnEntityEvent(const FAGXDistributedEvent& Event)
+FAGXDistributedSpawnEntityResult UAGX_DistributedWorldSubsystem::HandleSpawnEntityEvent(
+	const FAGXDistributedEvent& Event)
 {
 	check(IsInGameThread());
+	if (bShutdownRequested || RemovedEntityIds.Contains(Event.EntityId))
+		return {};
 	if (const TWeakObjectPtr<AActor>* Existing = EntityActors.Find(Event.EntityId))
 	{
 		if (Existing->IsValid())
-			return;
+			return {};
 		ActorSignalRerouters.Remove(*Existing);
 		CachedSignalHandlers.Remove(*Existing);
 		EntityActors.Remove(Event.EntityId);
@@ -598,7 +613,7 @@ void UAGX_DistributedWorldSubsystem::HandleSpawnEntityEvent(const FAGXDistribute
 		UE_LOG(
 			LogAGX, Error, TEXT("Cannot spawn distributed entity %llu: unsupported entity ID."),
 			Event.EntityId);
-		return;
+		return {};
 	}
 
 	UWorld* World = GetWorld();
@@ -608,7 +623,7 @@ void UAGX_DistributedWorldSubsystem::HandleSpawnEntityEvent(const FAGXDistribute
 			LogAGX, Error,
 			TEXT("AGX Distributed cannot spawn entity %llu without a scenario and world."),
 			Event.EntityId);
-		return;
+		return {};
 	}
 
 	const TSoftClassPtr<AActor>* Mapped = nullptr;
@@ -642,7 +657,7 @@ void UAGX_DistributedWorldSubsystem::HandleSpawnEntityEvent(const FAGXDistribute
 				"AGX Distributed entity %llu cannot spawn asset %llu ('%s'): no Blueprint is "
 				"mapped."),
 			Event.EntityId, Event.AssetId, *Event.AssetPath);
-		return;
+		return {};
 	}
 
 	const TSoftClassPtr<AActor> MappedClass = *Mapped;
@@ -657,7 +672,7 @@ void UAGX_DistributedWorldSubsystem::HandleSpawnEntityEvent(const FAGXDistribute
 				"AGX Distributed entity %llu cannot spawn asset %llu: Blueprint '%s' could not be "
 				"loaded."),
 			Event.EntityId, Event.AssetId, *MappedClass.ToString());
-		return;
+		return {};
 	}
 
 	FActorSpawnParameters Params;
@@ -690,7 +705,7 @@ void UAGX_DistributedWorldSubsystem::HandleSpawnEntityEvent(const FAGXDistribute
 			LogAGX, Error,
 			TEXT("AGX Distributed entity %llu failed to spawn asset %llu as Blueprint '%s'."),
 			Event.EntityId, Event.AssetId, *MappedClass.ToString());
-		return;
+		return {};
 	}
 
 	ReportedUpdateErrors.Remove(Event.EntityId);
@@ -704,23 +719,35 @@ void UAGX_DistributedWorldSubsystem::HandleSpawnEntityEvent(const FAGXDistribute
 		Event.EntityId, Event.AssetId, *Event.AssetPath, *Actor->GetName(),
 		*Event.Transform.ToHumanReadableString());
 
+	return CollectSpawnedEntityObjects(Event.EntityId, *Actor);
+}
+
+FAGXDistributedSpawnEntityResult UAGX_DistributedWorldSubsystem::CollectSpawnedEntityObjects(
+	uint64 EntityId, AActor& Actor)
+{
+	check(IsInGameThread());
+	FAGXDistributedSpawnEntityResult Result;
 	TArray<UAGX_RigidBodyComponent*> Bodies;
-	Actor->GetComponents<UAGX_RigidBodyComponent>(Bodies, true);
+	Actor.GetComponents<UAGX_RigidBodyComponent>(Bodies, true);
 	Bodies.Sort([](const UAGX_RigidBodyComponent& A, const UAGX_RigidBodyComponent& B)
 				{ return A.ImportName < B.ImportName; });
-	auto& Original = OriginalMotionControls.FindOrAdd(Event.EntityId);
-	TArray<FRigidBodyBarrier> Barriers;
+	TArray<EAGX_MotionControl> Original;
 	for (UAGX_RigidBodyComponent* Body : Bodies)
 	{
 		Original.Add(Body->GetMotionControl());
-		// Spawn completion must also make final-state serialization possible before the first step.
 		FRigidBodyBarrier* NativeBody = Body->GetOrCreateNative();
-		if (NativeBody != nullptr && NativeBody->HasNative())
-			Barriers.Add(*NativeBody);
+		if (NativeBody == nullptr || !NativeBody->HasNative())
+		{
+			EntityErrors.Add(
+				EntityId, TEXT("A spawned rigid body has no AGX Dynamics representation."));
+			return {};
+		}
+		Result.Bodies.Add(*NativeBody);
 	}
-	if (Barriers.Num() == Bodies.Num())
-		Client.RegisterEntityBodies(Event.EntityId, Barriers);
-	ApplySimulationAuthority(Event.EntityId);
+	if (!OriginalMotionControls.Contains(EntityId))
+		OriginalMotionControls.Add(EntityId, MoveTemp(Original));
+	Result.bSucceeded = true;
+	return Result;
 }
 
 void UAGX_DistributedWorldSubsystem::ApplyControlSignals(
@@ -728,7 +755,7 @@ void UAGX_DistributedWorldSubsystem::ApplyControlSignals(
 {
 	check(IsInGameThread());
 	if (bShutdownRequested || RemovedEntityIds.Contains(EntityId) ||
-		!Client.GetSimulatedEntities().Contains(EntityId))
+		!Barrier.GetSimulatedEntities().Contains(EntityId))
 		return;
 	const auto* Entry = EntityActors.Find(EntityId);
 	AActor* Actor = Entry != nullptr ? Entry->Get() : nullptr;
@@ -867,7 +894,7 @@ void UAGX_DistributedWorldSubsystem::OnSignalHandlerInitializing(
 void UAGX_DistributedWorldSubsystem::processIncomingEntityUpdates(const FAGXDistributedEvent& Event)
 {
 	check(IsInGameThread());
-	if (Client.GetSimulatedEntities().Contains(Event.EntityId))
+	if (Barrier.GetSimulatedEntities().Contains(Event.EntityId))
 		return;
 	// Report persistent model/protocol problems once per entity, not once per simulation step.
 	auto ReportError = [this, &Event](const TCHAR* Reason)
@@ -1053,7 +1080,7 @@ void UAGX_DistributedWorldSubsystem::ApplySimulationAuthority(uint64 Id)
 	Actor->GetComponents<UAGX_RigidBodyComponent>(Bodies, true);
 	Bodies.Sort([](const UAGX_RigidBodyComponent& A, const UAGX_RigidBodyComponent& B)
 				{ return A.ImportName < B.ImportName; });
-	const bool bSimulating = Client.GetSimulatedEntities().Contains(Id);
+	const bool bSimulating = Barrier.GetSimulatedEntities().Contains(Id);
 	for (int32 I = 0; I < Bodies.Num(); ++I)
 	{
 		const EAGX_MotionControl Target = bSimulating && Original->IsValidIndex(I)
@@ -1089,7 +1116,7 @@ void UAGX_DistributedWorldSubsystem::ProcessSpawnRequests()
 			if (Request->bAcknowledged && !Request->bReleaseInFlight &&
 				Now >= Request->NextReleaseAttempt)
 			{
-				Request->bReleaseInFlight = Client.ReleaseInterest(Id, Request->QualifiedKey);
+				Request->bReleaseInFlight = Barrier.ReleaseInterest(Id, Request->QualifiedKey);
 				Request->NextReleaseAttempt = Now + 2.0;
 			}
 			continue;
@@ -1106,7 +1133,7 @@ void UAGX_DistributedWorldSubsystem::ProcessSpawnRequests()
 			ReleaseSpawn(Id);
 			continue;
 		}
-		if (!Client.IsReady())
+		if (!Barrier.IsReady())
 			continue;
 		if (!Request->bSubmitted)
 		{
@@ -1121,7 +1148,7 @@ void UAGX_DistributedWorldSubsystem::ProcessSpawnRequests()
 				if (!Request->bRegistrationRequested)
 				{
 					Request->bRegistrationRequested =
-						Client.RegisterAsset(Id, Request->AssetPath, Request->AssetType);
+						Barrier.RegisterAsset(Id, Request->AssetPath, Request->AssetType);
 					if (Request->bRegistrationRequested)
 						Request->Result.State = EAGX_DistributedSpawnState::Registering;
 					else
@@ -1137,7 +1164,7 @@ void UAGX_DistributedWorldSubsystem::ProcessSpawnRequests()
 			const FString Key =
 				Request->Options.ObjectKey.IsEmpty() ? Id.ToString() : Request->Options.ObjectKey;
 			Request->QualifiedKey = QualifyObjectKey(Key);
-			Request->bSubmitted = Client.EnsureEntity(
+			Request->bSubmitted = Barrier.EnsureEntity(
 				Id, Request->AssetId, Request->Options.Transform, Request->QualifiedKey);
 			if (!Request->bSubmitted)
 			{
@@ -1205,7 +1232,7 @@ bool UAGX_DistributedWorldSubsystem::IsInsideSpawnBubble(
 
 FString UAGX_DistributedWorldSubsystem::QualifyObjectKey(const FString& Key) const
 {
-	const FString ScenarioId = Client.GetScenarioId();
+	const FString ScenarioId = Barrier.GetScenarioId();
 	const FString Namespace = Scenario != nullptr ? Scenario->WorldNamespace : FString();
 	return FString::Printf(
 		TEXT("%d:%s%d:%s%s"), ScenarioId.Len(), *ScenarioId, Namespace.Len(), *Namespace, *Key);
@@ -1213,7 +1240,7 @@ FString UAGX_DistributedWorldSubsystem::QualifyObjectKey(const FString& Key) con
 AActor* UAGX_DistributedWorldSubsystem::FindWorldObjectActor(const FString& ObjectKey) const
 {
 	uint64 Id;
-	if (!Client.FindWorldObject(QualifyObjectKey(ObjectKey), Id))
+	if (!Barrier.FindWorldObject(QualifyObjectKey(ObjectKey), Id))
 		return nullptr;
 	const auto* Entry = EntityActors.Find(Id);
 	return Entry != nullptr ? Entry->Get() : nullptr;
