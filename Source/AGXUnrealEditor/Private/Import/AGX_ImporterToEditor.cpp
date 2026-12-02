@@ -895,7 +895,7 @@ namespace AGX_ImporterToEditor_helpers
 
 		UTexture2D* Texture = FOpenPLX_RenderUtilities::CreateTexture(
 			OriginalTextureData, *Context.Outer, EOpenPLX_TextureUsage::Raw,
-			/*bCreateRenderResource*/ false);
+			/*bCreateRenderResource*/ false, &Context);
 		if (Texture == nullptr)
 		{
 			UE_LOG(

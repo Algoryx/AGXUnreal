@@ -5,6 +5,7 @@
 // AGX Dynamics for Unreal includes.
 #include "AGX_LogCategory.h"
 #include "OpenPLX/OpenPLXMaterialBarrier.h"
+#include "Utilities/AGX_ImportRuntimeUtilities.h"
 #include "Utilities/AGX_ObjectUtilities.h"
 
 // Unreal Engine includes.
@@ -251,7 +252,7 @@ namespace
 
 UTexture2D* FOpenPLX_RenderUtilities::CreateTexture(
 	const FOpenPLXTextureData& TextureData, UObject& Owner, EOpenPLX_TextureUsage Usage,
-	bool bCreateRenderResource)
+	bool bCreateRenderResource, FAGX_ImportContext* Context)
 {
 	if (!ValidateOpenPLXTextureData(TextureData))
 		return nullptr;
@@ -268,9 +269,11 @@ UTexture2D* FOpenPLX_RenderUtilities::CreateTexture(
 		return nullptr;
 	}
 
-	FString WantedName = TextureData.Name.IsEmpty()
+	const FString CleanTextureName =
+		FAGX_ImportRuntimeUtilities::RemoveModelNameFromBarrierName(TextureData.Name, Context);
+	FString WantedName = CleanTextureName.IsEmpty()
 							 ? FString::Printf(TEXT("T_Texture_%s"), *TextureData.Guid.ToString())
-							 : FString::Printf(TEXT("T_%s"), *TextureData.Name);
+							 : FString::Printf(TEXT("T_%s"), *CleanTextureName);
 	if (WantedName.StartsWith(TEXT("T_T_")))
 		WantedName.RemoveFromStart(TEXT("T_")); // Texture files may start with T_ already.
 

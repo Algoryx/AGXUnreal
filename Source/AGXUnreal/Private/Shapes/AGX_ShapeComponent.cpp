@@ -321,7 +321,8 @@ namespace AGX_ShapeComponent_helpers
 		}
 
 		UMaterialInterface* Material = AGX_MeshUtilities::CreateRenderMaterial(
-			Barrier, Base, *Context.Outer, &Context.Textures, bCreateTextureRenderResources);
+			Barrier, Base, *Context.Outer, &Context.Textures, bCreateTextureRenderResources,
+			&Context);
 		for (const auto& [Guid, Texture] : Context.Textures)
 		{
 			if (Texture != nullptr && !ExistingTextureGuids.Contains(Guid))
@@ -362,7 +363,8 @@ namespace AGX_ShapeComponent_helpers
 		if (Result == nullptr) // Creation from regular AGX Render Material.
 		{
 			UMaterial* Base = AGX_MeshUtilities::GetAGXBaseRenderMaterial(IsSensor);
-			Result = AGX_MeshUtilities::CreateRenderMaterial(MBarrier, Base, *Context.Outer);
+			Result =
+				AGX_MeshUtilities::CreateRenderMaterial(MBarrier, Base, *Context.Outer, &Context);
 			AGX_CHECK(Result != nullptr);
 		}
 

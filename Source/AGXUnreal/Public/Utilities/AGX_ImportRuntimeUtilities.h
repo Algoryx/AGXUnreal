@@ -50,8 +50,8 @@ public:
 	/**
 	 * In some cases, for example in the case of OpenPLX imports, many Barrier names will start with
 	 * the root model name (the System name). This function returns the Barrier name with the root
-	 * model name removed from the beginning (if applicable). This overload should only be used on
-	 * names that are associated with Component-type objects.
+	 * model name and its following dot removed from the beginning (if applicable). This applies to
+	 * both Component and Asset names, before sanitization or adding type-specific prefixes.
 	 */
 	static FString RemoveModelNameFromBarrierName(
 		const FString& BarrierName, FAGX_ImportContext* Context);
@@ -59,7 +59,8 @@ public:
 	/**
 	 * In some cases, for example in the case of OpenPLX imports, many Barrier names will start with
 	 * the root model name (the System name). This function returns the Barrier name with the root
-	 * model name removed from the beginning (if applicable).
+	 * model name and its following dot removed from the beginning (if applicable). Supports both
+	 * Components and Assets.
 	 */
 	template <typename ObjectType>
 	static FString RemoveModelNameFromBarrierName(
@@ -67,8 +68,8 @@ public:
 	{
 		using ObjectT = std::remove_cv_t<std::remove_reference_t<ObjectType>>;
 		static_assert(
-			std::is_base_of_v<UActorComponent, ObjectT>,
-			"RemoveModelNameFromBarrierName can only be called with UActorComponent-derived types.");
+			std::is_base_of_v<UObject, ObjectT>,
+			"RemoveModelNameFromBarrierName can only be called with UObject-derived types.");
 		(void) Object; // Unused warning fix.
 		return RemoveModelNameFromBarrierName(BarrierName, Context);
 	}

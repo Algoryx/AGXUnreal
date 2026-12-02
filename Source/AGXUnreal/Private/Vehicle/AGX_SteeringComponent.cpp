@@ -73,8 +73,7 @@ double UAGX_SteeringComponent::GetMaximumSteeringAngle(int64 Side) const
 namespace AGX_SteeringComponent_helpers
 {
 	UAGX_SteeringParameters* GetOrCreateSteeringParameters(
-		const FSteeringBarrier& Barrier, FAGX_ImportContext& Context,
-		const UAGX_SteeringComponent& SteeringComponent)
+		const FSteeringBarrier& Barrier, FAGX_ImportContext& Context)
 	{
 		// Note: SteeringParameters does not have a UUID in AGX, so we use the SteeringBarriers UUID
 		// for it. It is always uniquely owned by a Steering object in AGX.
@@ -124,7 +123,7 @@ namespace AGX_SteeringComponent_helpers
 
 		const FString CleanSteeringBarrierName =
 			FAGX_ImportRuntimeUtilities::RemoveModelNameFromBarrierName(
-				SteeringComponent, Barrier.GetName(), &Context);
+				*Parameters, Barrier.GetName(), &Context);
 		const FString Name = FAGX_ObjectUtilities::SanitizeAndMakeNameUnique(
 			Parameters->GetOuter(), FString::Printf(TEXT("AGX_STP_%s"), *CleanSteeringBarrierName),
 			UAGX_SteeringParameters::StaticClass());
@@ -155,7 +154,7 @@ void UAGX_SteeringComponent::CopyFrom(const FSteeringBarrier& Barrier, FAGX_Impo
 	AGX_CHECK(!Context->Steerings.Contains(ImportGuid));
 	Context->Steerings.Add(ImportGuid, this);
 
-	SteeringParameters = GetOrCreateSteeringParameters(Barrier, *Context, *this);
+	SteeringParameters = GetOrCreateSteeringParameters(Barrier, *Context);
 
 	auto GetWheelComponentNameFromBarrier =
 		[Context](const FWheelJointBarrier& WheelBarrier) -> FName

@@ -244,8 +244,7 @@ namespace AGX_TrackComponent_helpers
 	}
 
 	UAGX_TrackProperties* GetOrCreateTrackProperties(
-		const FTrackBarrier& Barrier, FAGX_ImportContext& Context,
-		const UAGX_TrackComponent& TrackComponent)
+		const FTrackBarrier& Barrier, FAGX_ImportContext& Context)
 	{
 		auto PropertiesBarrier = Barrier.GetProperties();
 		if (!PropertiesBarrier.HasNative())
@@ -261,7 +260,7 @@ namespace AGX_TrackComponent_helpers
 
 		const FString CleanTrackBarrierName =
 			FAGX_ImportRuntimeUtilities::RemoveModelNameFromBarrierName(
-				TrackComponent, Barrier.GetName(), &Context);
+				*Properties, Barrier.GetName(), &Context);
 		const FString Name = FAGX_ObjectUtilities::SanitizeAndMakeNameUnique(
 			Properties->GetOuter(), FString::Printf(TEXT("AGX_TP_%s"), *CleanTrackBarrierName),
 			UAGX_TrackProperties::StaticClass());
@@ -272,8 +271,7 @@ namespace AGX_TrackComponent_helpers
 	}
 
 	UAGX_TrackInternalMergeProperties* GetOrCreateMergeProperties(
-		const FTrackBarrier& Barrier, FAGX_ImportContext& Context,
-		const UAGX_TrackComponent& TrackComponent)
+		const FTrackBarrier& Barrier, FAGX_ImportContext& Context)
 	{
 		const FGuid Guid = Barrier.GetGuid();
 		if (auto Existing = Context.TrackMergeProperties.FindRef(Guid))
@@ -286,7 +284,7 @@ namespace AGX_TrackComponent_helpers
 
 		const FString CleanTrackBarrierName =
 			FAGX_ImportRuntimeUtilities::RemoveModelNameFromBarrierName(
-				TrackComponent, Barrier.GetName(), &Context);
+				*Properties, Barrier.GetName(), &Context);
 		const FString Name = FAGX_ObjectUtilities::SanitizeAndMakeNameUnique(
 			Properties->GetOuter(), FString::Printf(TEXT("AGX_TIMP_%s"), *CleanTrackBarrierName),
 			UAGX_TrackInternalMergeProperties::StaticClass());
@@ -338,8 +336,8 @@ void UAGX_TrackComponent::CopyFrom(const FTrackBarrier& Barrier, FAGX_ImportCont
 	Context->Tracks.Add(ImportGuid, this);
 
 	ShapeMaterial = GetOrCreateShapeMaterial(Barrier, *Context);
-	TrackProperties = GetOrCreateTrackProperties(Barrier, *Context, *this);
-	InternalMergeProperties = GetOrCreateMergeProperties(Barrier, *Context, *this);
+	TrackProperties = GetOrCreateTrackProperties(Barrier, *Context);
+	InternalMergeProperties = GetOrCreateMergeProperties(Barrier, *Context);
 
 	// Wheels.
 	auto SetRigidBody = [&](UAGX_RigidBodyComponent* Body, FAGX_RigidBodyReference& BodyRef)

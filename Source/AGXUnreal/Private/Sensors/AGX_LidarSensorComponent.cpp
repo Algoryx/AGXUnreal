@@ -424,12 +424,12 @@ namespace AGX_LidarSensorComponent_helpers
 	}
 
 	FString CreateModelParametersName(
-		const UAGX_LidarSensorComponent& Lidar, const FLidarBarrier& Barrier,
-		FAGX_ImportContext& Context, UClass& ModelParametersType, UObject* Outer)
+		const FLidarBarrier& Barrier, FAGX_ImportContext& Context, UClass& ModelParametersType,
+		UObject* Outer)
 	{
 		const FString CleanBarrierName =
 			FAGX_ImportRuntimeUtilities::RemoveModelNameFromBarrierName(
-				Lidar, Barrier.GetName(), &Context);
+				Barrier.GetName(), &Context);
 		const FString BaseName =
 			CleanBarrierName.IsEmpty() ? ModelParametersType.GetName() : CleanBarrierName;
 		return FAGX_ObjectUtilities::SanitizeAndMakeNameUnique(
@@ -438,8 +438,7 @@ namespace AGX_LidarSensorComponent_helpers
 	}
 
 	UAGX_LidarModelParameters* CreateModelParameters(
-		const UAGX_LidarSensorComponent& Lidar, const FLidarBarrier& Barrier,
-		FAGX_ImportContext& Context, EAGX_LidarModel Model)
+		const FLidarBarrier& Barrier, FAGX_ImportContext& Context, EAGX_LidarModel Model)
 	{
 		UClass* ModelParametersType = FAGX_SensorUtilities::GetParameterTypeFrom(Model);
 		if (ModelParametersType == nullptr)
@@ -449,7 +448,7 @@ namespace AGX_LidarSensorComponent_helpers
 		AGX_CHECK(!Context.LidarModelParameters.Contains(Guid));
 
 		const FString Name =
-			CreateModelParametersName(Lidar, Barrier, Context, *ModelParametersType, Context.Outer);
+			CreateModelParametersName(Barrier, Context, *ModelParametersType, Context.Outer);
 		auto Parameters = NewObject<UAGX_LidarModelParameters>(
 			Context.Outer, ModelParametersType, FName(*Name), RF_Public | RF_Standalone);
 		if (Parameters == nullptr)
@@ -517,7 +516,7 @@ void UAGX_LidarSensorComponent::CopyFrom(const FSensorBarrier& Barrier, FAGX_Imp
 		return; // We are done.
 
 	ModelParameters = AGX_LidarSensorComponent_helpers::CreateModelParameters(
-		*this, LidarBarrier, *Context, ImportedModel);
+		LidarBarrier, *Context, ImportedModel);
 
 	AGX_CHECK(!Context->Sensors.Contains(ImportGuid));
 	Context->Sensors.Add(ImportGuid, this);
