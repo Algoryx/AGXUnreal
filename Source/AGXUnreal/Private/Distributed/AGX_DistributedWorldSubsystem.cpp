@@ -74,6 +74,9 @@ void UAGX_DistributedWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		Barrier.SetSpawnEntityCallback(
 			FAGXDistributedSpawnEntityCallback::CreateUObject(
 				this, &ThisClass::HandleSpawnEntityEvent));
+		Barrier.SetSimulationControlCallback(
+			FAGXDistributedSimulationControlCallback::CreateUObject(
+				this, &ThisClass::HandleSimulationControlMessage));
 		UE_LOG(
 			LogAGX, Log, TEXT("Starting AGX Distributed client; endpoint: %s"),
 			Scenario->ZenohEndpoint.IsEmpty() ? TEXT("default discovery")
@@ -129,8 +132,6 @@ void UAGX_DistributedWorldSubsystem::ShutdownClient()
 			false, Request.Value.Entity.Get(), TEXT("The distributed client is shutting down."));
 	EntityErrors.Reset();
 	RemovedEntityIds.Reset();
-	DeferredSpawnEvents.Reset();
-	DeferredEntityUpdates.Reset();
 	DeferredControlSignals.Reset();
 	OriginalMotionControls.Reset();
 	bSimulationRunning = false;
@@ -138,7 +139,6 @@ void UAGX_DistributedWorldSubsystem::ShutdownClient()
 	EntityActors.Reset();
 	ActorSignalRerouters.Reset();
 	CachedSignalHandlers.Reset();
-	ReportedUpdateErrors.Reset();
 	ReportedSendErrors.Reset();
 }
 
@@ -172,7 +172,7 @@ void UAGX_DistributedWorldSubsystem::CollectAndSendEntityUpdates(double TimeStam
 
 		TArray<UAGX_RigidBodyComponent*> Bodies;
 		Actor->GetComponents<UAGX_RigidBodyComponent>(Bodies, true);
-		// Use the same body membership and ordering as processIncomingEntityUpdates.
+		// Use the same body membership and ordering as CollectSpawnedEntityObjects.
 		Bodies.Sort([](const UAGX_RigidBodyComponent& Lhs, const UAGX_RigidBodyComponent& Rhs)
 					{ return Lhs.ImportName < Rhs.ImportName; });
 
@@ -205,7 +205,9 @@ void UAGX_DistributedWorldSubsystem::Tick(float DeltaTime)
 	if (Scenario == nullptr || bShutdownRequested)
 		return;
 
-	Barrier.TriggerAllProcessing();
+	// The synchronizer drives processing while stepping; Tick handles it while paused.
+	if (!Barrier.GetEnableSimulationSyncronizer())
+		Barrier.TriggerAllProcessing();
 	if (bShutdownRequested)
 		return;
 
@@ -213,17 +215,7 @@ void UAGX_DistributedWorldSubsystem::Tick(float DeltaTime)
 	Barrier.Poll(Events);
 	for (const FAGXDistributedEvent& Event : Events)
 	{
-		if (Event.Type == EAGXDistributedEventType::SpawnEntity)
-		{
-			if (!RemovedEntityIds.Contains(Event.EntityId))
-				DeferredSpawnEvents.Add(Event);
-		}
-		else if (Event.Type == EAGXDistributedEventType::EntityUpdate)
-		{
-			if (!RemovedEntityIds.Contains(Event.EntityId))
-				DeferredEntityUpdates.Add(Event.EntityId, Event);
-		}
-		else if (Event.Type == EAGXDistributedEventType::ControlSignal)
+		if (Event.Type == EAGXDistributedEventType::ControlSignal)
 		{
 			if (!RemovedEntityIds.Contains(Event.EntityId) && !Event.SignalName.IsEmpty())
 				DeferredControlSignals.FindOrAdd(Event.EntityId)
@@ -233,21 +225,6 @@ void UAGX_DistributedWorldSubsystem::Tick(float DeltaTime)
 			HandleEvent(Event);
 		if (bShutdownRequested)
 			return;
-	}
-	const int32 SpawnCount =
-		FMath::Min(DeferredSpawnEvents.Num(), FMath::Max(1, Scenario->MaxActorCreationsPerTick));
-	for (int32 I = 0; I < SpawnCount; ++I)
-		HandleSpawnEntityEvent(DeferredSpawnEvents[I]);
-	DeferredSpawnEvents.RemoveAt(0, SpawnCount, EAllowShrinking::No);
-	for (auto It = DeferredEntityUpdates.CreateIterator(); It; ++It)
-	{
-		if (EntityActors.Contains(It.Key()))
-		{
-			processIncomingEntityUpdates(It.Value());
-			It.RemoveCurrent();
-		}
-		else if (EntityErrors.Contains(It.Key()))
-			It.RemoveCurrent();
 	}
 	for (auto It = DeferredControlSignals.CreateIterator(); It; ++It)
 	{
@@ -437,6 +414,19 @@ bool UAGX_DistributedWorldSubsystem::IsConnected() const
 	return Barrier.IsReady();
 }
 
+void UAGX_DistributedWorldSubsystem::HandleSimulationControlMessage(bool bStart)
+{
+	check(IsInGameThread());
+	if (bShutdownRequested)
+		return;
+
+	bSimulationRunning = bStart;
+	Barrier.SetEnableSimulationSyncronizer(bStart);
+	UE_LOG(
+		LogAGX, Log, TEXT("AGX Distributed simulation %s."),
+		bStart ? TEXT("started") : TEXT("paused"));
+}
+
 void UAGX_DistributedWorldSubsystem::HandleEvent(const FAGXDistributedEvent& Event)
 {
 	switch (Event.Type)
@@ -449,12 +439,6 @@ void UAGX_DistributedWorldSubsystem::HandleEvent(const FAGXDistributedEvent& Eve
 		case EAGXDistributedEventType::StartFailed:
 			UE_LOG(LogAGX, Warning, TEXT("AGX Distributed join failed: %s"), *Event.Message);
 			NextStartAttemptTime = FPlatformTime::Seconds() + 5.0;
-			break;
-		case EAGXDistributedEventType::SpawnEntity:
-			HandleSpawnEntityEvent(Event);
-			break;
-		case EAGXDistributedEventType::EntityUpdate:
-			processIncomingEntityUpdates(Event);
 			break;
 		case EAGXDistributedEventType::SimulationAuthorityChanged:
 			if (!RemovedEntityIds.Contains(Event.EntityId))
@@ -477,12 +461,8 @@ void UAGX_DistributedWorldSubsystem::HandleEvent(const FAGXDistributedEvent& Eve
 		case EAGXDistributedEventType::RemoveEntity:
 		{
 			RemovedEntityIds.Add(Event.EntityId);
-			DeferredSpawnEvents.RemoveAll([&](const FAGXDistributedEvent& Spawn)
-										  { return Spawn.EntityId == Event.EntityId; });
-			DeferredEntityUpdates.Remove(Event.EntityId);
 			DeferredControlSignals.Remove(Event.EntityId);
 			EntityErrors.Remove(Event.EntityId);
-			ReportedUpdateErrors.Remove(Event.EntityId);
 			ReportedSendErrors.Remove(Event.EntityId);
 			if (auto* Entry = EntityActors.Find(Event.EntityId))
 			{
@@ -577,14 +557,6 @@ void UAGX_DistributedWorldSubsystem::HandleEvent(const FAGXDistributedEvent& Eve
 					: TEXT("simulation authority"),
 				Event.EntityId, Event.bAccepted ? TEXT("accepted") : TEXT("rejected"),
 				*Event.Message);
-			break;
-		case EAGXDistributedEventType::SimulationStart:
-			bSimulationRunning = true;
-			UE_LOG(LogAGX, Log, TEXT("AGX Distributed simulation started."));
-			break;
-		case EAGXDistributedEventType::SimulationPause:
-			bSimulationRunning = false;
-			UE_LOG(LogAGX, Log, TEXT("AGX Distributed simulation paused."));
 			break;
 		case EAGXDistributedEventType::ShutdownRequested:
 			UE_LOG(LogAGX, Log, TEXT("AGX Distributed requested client shutdown."));
@@ -707,8 +679,6 @@ FAGXDistributedSpawnEntityResult UAGX_DistributedWorldSubsystem::HandleSpawnEnti
 			Event.EntityId, Event.AssetId, *MappedClass.ToString());
 		return {};
 	}
-
-	ReportedUpdateErrors.Remove(Event.EntityId);
 
 	// Construction and initialization may have added handlers after an early lookup.
 	CachedSignalHandlers.Remove(Actor);
@@ -888,73 +858,6 @@ void UAGX_DistributedWorldSubsystem::OnSignalHandlerInitializing(
 	{
 		CachedSignalHandlers.Remove(Actor);
 		Component.SetSignalRerouter(ActorSignalRerouters.FindChecked(Actor));
-	}
-}
-
-void UAGX_DistributedWorldSubsystem::processIncomingEntityUpdates(const FAGXDistributedEvent& Event)
-{
-	check(IsInGameThread());
-	if (Barrier.GetSimulatedEntities().Contains(Event.EntityId))
-		return;
-	// Report persistent model/protocol problems once per entity, not once per simulation step.
-	auto ReportError = [this, &Event](const TCHAR* Reason)
-	{
-		if (!ReportedUpdateErrors.Contains(Event.EntityId))
-		{
-			ReportedUpdateErrors.Add(Event.EntityId);
-			UE_LOG(
-				LogAGX, Error, TEXT("AGX Distributed cannot update entity %llu: %s"),
-				Event.EntityId, Reason);
-		}
-	};
-	if (!Event.Message.IsEmpty())
-	{
-		ReportError(*Event.Message);
-		return;
-	}
-
-	const TWeakObjectPtr<AActor>* Entry = EntityActors.Find(Event.EntityId);
-	AActor* Actor = Entry != nullptr ? Entry->Get() : nullptr;
-	if (!IsValid(Actor))
-	{
-		ReportError(TEXT("No live actor is registered for this entity."));
-		return;
-	}
-
-	TArray<UAGX_RigidBodyComponent*> Bodies;
-	Actor->GetComponents<UAGX_RigidBodyComponent>(Bodies, true);
-	if (Bodies.Num() != Event.BodyTransforms.Num() || Bodies.Num() != Event.BodyVelocities.Num() ||
-		Bodies.Num() != Event.BodyAngularVelocities.Num())
-	{
-		ReportError(TEXT("Serialized body count does not match the Blueprint rigid body count."));
-		return;
-	}
-	if (Bodies.IsEmpty())
-		return;
-
-	auto OrderByName = [](const UAGX_RigidBodyComponent& Lhs, const UAGX_RigidBodyComponent& Rhs)
-	{ return Lhs.ImportName < Rhs.ImportName; };
-
-	Bodies.Sort(OrderByName);
-
-	for (int32 I = 0; I < Bodies.Num(); ++I)
-	{
-		FRigidBodyBarrier* Body = Bodies[I]->GetNative();
-		if (Body == nullptr || !Body->HasNative())
-		{
-			ReportError(TEXT("The Blueprint rigid body has no AGX Dynamics representation."));
-			return;
-		}
-
-		// These are absolute world-space transforms. Convert() and the barrier handle
-		// AGX/Unreal units and handedness; no actor-relative transform is composed here.
-		// Do not set the scene component transform: its normal synchronization reads AGX later.
-		Body->SetPosition(Event.BodyTransforms[I].GetTranslation());
-		Body->SetRotation(Event.BodyTransforms[I].GetRotation());
-		Body->SetVelocity(Event.bAssigned ? Event.BodyVelocities[I] : FVector::ZeroVector);
-		Body->SetAngularVelocity(
-			Event.bAssigned ? Event.BodyAngularVelocities[I] : FVector::ZeroVector);
-		ReportedUpdateErrors.Remove(Event.EntityId);
 	}
 }
 

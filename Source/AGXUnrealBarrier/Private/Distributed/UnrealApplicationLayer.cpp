@@ -3,18 +3,23 @@
 #include "Distributed/UnrealApplicationLayer.h"
 
 // AGX Dynamics for Unreal includes.
+#include "AGX_LogCategory.h"
 #include "BarrierOnly/AGXRefs.h"
 #include "BarrierOnly/AGXTypeConversions.h"
+#include "Distributed/DistributedBodyState.h"
 
 // Unreal Engine includes.
 #include "Misc/ScopeExit.h"
 
 // Standard library includes.
 #include <cstddef>
+#include <exception>
+#include <stdexcept>
 #include <utility>
 
 // AGX Dynamics includes.
 #include <BeginAGXIncludes.h>
+#include <agxDistributed/Entity.h>
 #include <agxSDK/Collection.h>
 #include <agxUtil/agxUtil.h>
 #include <EndAGXIncludes.h>
@@ -22,7 +27,7 @@
 FUnrealApplicationLayer::FUnrealApplicationLayer(
 	agxSDK::Simulation& Simulation, const agxDistributed::Node::Config& Config,
 	std::shared_ptr<FEventQueue> InEvents)
-	: agxDistributed::AgxApplicationLayer(Simulation, Config, /*autoSynchronize*/ false)
+	: agxDistributed::AgxApplicationLayer(Simulation, Config, /*enableSyncronizer*/ false)
 	, Events(std::move(InEvents))
 {
 }
@@ -31,6 +36,13 @@ void FUnrealApplicationLayer::SetSpawnEntityCallback(FAGXDistributedSpawnEntityC
 {
 	check(IsInGameThread());
 	SpawnEntityCallback = MoveTemp(Callback);
+}
+
+void FUnrealApplicationLayer::SetSimulationControlCallback(
+	FAGXDistributedSimulationControlCallback Callback)
+{
+	check(IsInGameThread());
+	SimulationControlCallback = MoveTemp(Callback);
 }
 
 std::future<void> FUnrealApplicationLayer::StartAndLoad(
@@ -51,9 +63,34 @@ void FUnrealApplicationLayer::applySignal(agxDistributed::EntityId, const std::s
 	// TODO: Apply control signals to the entity.
 }
 
-void FUnrealApplicationLayer::serializeEntity(agxDistributed::EntityId, std::vector<uint8_t>&)
+void FUnrealApplicationLayer::serializeEntity(
+	agxDistributed::EntityId EntityId, agxDistributed::AssetDataUpdate& Data,
+	agxDistributed::EntityUpdateKind Kind)
 {
-	// TODO: Serialize the entity's state.
+	check(IsInGameThread());
+	// State includes body state; it does not replace unrelated retained asset blocks.
+	Data.setUpdateMode(agxDistributed::AssetDataUpdate::Mode::Patch);
+	// No independent edits are supported yet. AGX skips an empty ChangesOnly patch.
+	if (Kind != agxDistributed::EntityUpdateKind::State)
+		return;
+
+	const auto& Bodies = getEntityBodies(EntityId);
+	if (Bodies.empty())
+		return;
+
+	std::vector<uint8_t> Bytes;
+	if (!AGX_DistributedBodyState::Encode(Bodies, Bytes))
+		// Abort publication so invalid state does not advance AGX's prediction baseline.
+		throw std::runtime_error("Invalid distributed rigid-body state");
+
+	// Both the block map storage and the byte buffer must be allocated inside AGX.
+	setAssetDataBlock(Data, AGX_DistributedBodyState::RigidBodyBlockId, Bytes.data(), Bytes.size());
+}
+
+void FUnrealApplicationLayer::onSimulationControlMessage(bool bStart)
+{
+	check(IsInGameThread());
+	SimulationControlCallback.ExecuteIfBound(bStart);
 }
 
 void FUnrealApplicationLayer::instantiateAsset(
@@ -95,7 +132,33 @@ void FUnrealApplicationLayer::instantiateAsset(
 	registerEntityAssembly(EntityId, AssetId, Collection.get(), SensorMargin);
 }
 
-void FUnrealApplicationLayer::processIncomingEntityUpdates(std::vector<agxDistributed::EntityId>&&)
+void FUnrealApplicationLayer::processIncomingEntityUpdates(
+	std::vector<agxDistributed::EntityId>&& UpdatedEntities)
 {
-	// TODO: Apply incoming entity state updates.
+	check(IsInGameThread());
+	for (const agxDistributed::EntityId EntityId : UpdatedEntities)
+	{
+		try
+		{
+			const auto& Bodies = getEntityBodies(EntityId);
+			consumeEntityUpdates(
+				EntityId,
+				[&Bodies, EntityId](const agxDistributed::Entity& Entity)
+				{
+					if (!AGX_DistributedBodyState::Apply(Bodies, Entity.getEntityData()))
+						UE_LOG(
+							LogAGX, Error,
+							TEXT(
+								"AGX Distributed cannot apply state for entity %llu: invalid "
+								"rigid-body state payload or body layout."),
+							static_cast<unsigned long long>(EntityId.getId()));
+				});
+		}
+		catch (const std::exception& Error)
+		{
+			UE_LOG(
+				LogAGX, Error, TEXT("AGX Distributed cannot apply state for entity %llu: %s"),
+				static_cast<unsigned long long>(EntityId.getId()), UTF8_TO_TCHAR(Error.what()));
+		}
+	}
 }

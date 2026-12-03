@@ -15,6 +15,8 @@ class AGXUNREALBARRIER_API FTestUtilities
 {
 public:
 #if WITH_DEV_AUTOMATION_TESTS
+	/** Check incoming native body state, assigned velocities and invalid-payload handling. */
+	static bool TestDistributedIncomingBodyState(FString& OutError);
 	/** Run a test with a private manager, optionally starting with an empty asset catalog. */
 	static bool WithDistributedTestManager(
 		uint16 Port, TFunctionRef<bool()> Test, FString& OutError, bool bEmptyCatalog = false);

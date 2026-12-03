@@ -6,6 +6,7 @@
 #include "AGX_LogCategory.h"
 #include "BarrierOnly/AGXRefs.h"
 #include "BarrierOnly/AGXTypeConversions.h"
+#include "Distributed/DistributedBodyState.h"
 #include "Distributed/DistributedEventQueue.h"
 #include "Distributed/UnrealApplicationLayer.h"
 #include "OpenPLX/OpenPLX_Inputs.h"
@@ -20,11 +21,9 @@
 // Standard library includes.
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <future>
-#include <limits>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -76,221 +75,41 @@ namespace
 			Value);
 	}
 
-	constexpr size_t BodyStateHeaderSize = 8 + 3 * 8;
-	constexpr size_t BodyStateSize = 3 * 2 + 4 * 2 + 6 * 4;
-	constexpr double PositionScale = 1000.0;
-	constexpr double RotationScale = 32767.0;
-	constexpr double MaxPositionDelta = 32.767;
-	constexpr uint16 PositionEscape = 0x8000;
-
-	// Matches examples/agxDistributed/AssemblySerializer.h: uint64 count, three double
-	// reference coordinates, then per body: three int16 millimetre deltas, four int16
-	// quaternion components and six float velocities, all big-endian. Three 0x8000
-	// deltas instead precede three double absolute coordinates for distant bodies.
+	// The legacy event path and the native application layer share the same body decoder.
 	bool DecodeBodyTransforms(
 		const std::vector<uint8_t>& Data, TArray<FTransform>& OutTransforms,
 		TArray<FVector>* OutVelocities = nullptr, TArray<FVector>* OutAngularVelocities = nullptr)
 	{
-		if (Data.size() < BodyStateHeaderSize)
+		std::vector<AGX_DistributedBodyState::FBodyState> States;
+		if (!AGX_DistributedBodyState::Decode(Data, States))
 			return false;
-
-		size_t Offset = 0;
-		auto ReadUint64 = [&Data, &Offset]()
+		OutTransforms.Reserve(static_cast<int32>(States.size()));
+		for (const auto& State : States)
 		{
-			uint64 Value = 0;
-			for (int32 Byte = 0; Byte < 8; ++Byte)
-				Value = (Value << 8) | Data[Offset++];
-			return Value;
-		};
-		auto ReadDouble = [&ReadUint64]()
-		{
-			const uint64 Bits = ReadUint64();
-			double Value;
-			static_assert(sizeof(Value) == sizeof(Bits), "Expected 64-bit doubles");
-			std::memcpy(&Value, &Bits, sizeof(Value));
-			return Value;
-		};
-		auto ReadUint16 = [&Data, &Offset]()
-		{
-			const uint16 Value = static_cast<uint16>(Data[Offset]) << 8 | Data[Offset + 1];
-			Offset += 2;
-			return Value;
-		};
-		auto SignedDelta = [](uint16 Value)
-		{
-			return Value <= MAX_int16 ? static_cast<int32>(Value)
-									  : static_cast<int32>(Value) - 65536;
-		};
-
-		const uint64 Count = ReadUint64();
-		// Bound allocation by the minimum record size without overflowing Count * BodyStateSize.
-		if (Count > MAX_int32 || Count > (Data.size() - BodyStateHeaderSize) / BodyStateSize)
-			return false;
-
-		agx::Vec3 ReferencePosition;
-		for (int32 Axis = 0; Axis < 3; ++Axis)
-			ReferencePosition[Axis] = ReadDouble();
-		if (!ReferencePosition.isFinite())
-			return false;
-
-		OutTransforms.Reserve(static_cast<int32>(Count));
-		for (uint64 Body = 0; Body < Count; ++Body)
-		{
-			if (Data.size() - Offset < BodyStateSize)
-				return false;
-			uint16 Delta[3];
-			for (int32 Axis = 0; Axis < 3; ++Axis)
-				Delta[Axis] = ReadUint16();
-			agx::Vec3 Position;
-			if (Delta[0] == PositionEscape && Delta[1] == PositionEscape &&
-				Delta[2] == PositionEscape)
-			{
-				if (Data.size() - Offset < BodyStateSize - 3 * 2 + 3 * 8)
-					return false;
-				for (int32 Axis = 0; Axis < 3; ++Axis)
-					Position[Axis] = ReadDouble();
-			}
-			else
-			{
-				for (int32 Axis = 0; Axis < 3; ++Axis)
-				{
-					if (Delta[Axis] == PositionEscape)
-						return false;
-					Position[Axis] =
-						ReferencePosition[Axis] + SignedDelta(Delta[Axis]) / PositionScale;
-				}
-			}
-			if (!Position.isFinite())
-				return false;
-			agx::Quat Rotation;
-			for (int32 Component = 0; Component < 4; ++Component)
-				Rotation[Component] = SignedDelta(ReadUint16()) / RotationScale;
-			const double RotationLength = Rotation.normalize();
-			if (!FMath::IsFinite(RotationLength) ||
-				RotationLength <= std::numeric_limits<double>::epsilon())
-				return false;
-			const FTransform Transform = Convert(agx::AffineMatrix4x4(Rotation, Position));
+			const FTransform Transform = Convert(State.Transform);
 			if (Transform.ContainsNaN() || !Transform.GetRotation().IsNormalized())
 				return false;
 			OutTransforms.Add(Transform);
-			auto ReadVelocity = [&Data, &Offset]()
-			{
-				agx::Vec3 Value;
-				for (int32 Axis = 0; Axis < 3; ++Axis)
-				{
-					uint32 Bits = 0;
-					for (int32 Byte = 0; Byte < 4; ++Byte)
-						Bits = (Bits << 8) | Data[Offset++];
-					float Component;
-					std::memcpy(&Component, &Bits, sizeof(Component));
-					Value[Axis] = Component;
-				}
-				return Value;
-			};
-			const agx::Vec3 Velocity = ReadVelocity();
-			const agx::Vec3 AngularVelocity = ReadVelocity();
-			if (!Velocity.isFinite() || !AngularVelocity.isFinite())
-				return false;
 			if (OutVelocities != nullptr)
-				OutVelocities->Add(ConvertDisplacement(Velocity));
+				OutVelocities->Add(ConvertDisplacement(State.Velocity));
 			if (OutAngularVelocities != nullptr)
-				OutAngularVelocities->Add(ConvertAngularVelocity(AngularVelocity));
+				OutAngularVelocities->Add(ConvertAngularVelocity(State.AngularVelocity));
 		}
-		return Offset == Data.size();
+		return true;
 	}
 
-	// Inverse of DecodeBodyTransforms. Callers supply bodies in AssemblySerializer's name order.
-	// Read native state directly to preserve AGX units and handedness.
+	// The legacy reference path uses the same native encoder as the new application layer.
 	bool EncodeBodyTransforms(
 		const TArray<FRigidBodyBarrier>& Bodies, std::vector<uint8_t>& OutData)
 	{
+		agx::RigidBodyRefVector NativeBodies;
 		for (const FRigidBodyBarrier& Body : Bodies)
 		{
 			if (!Body.HasNative())
 				return false;
+			NativeBodies.push_back(Body.GetNative()->Native);
 		}
-		OutData.clear();
-		OutData.reserve(BodyStateHeaderSize + static_cast<size_t>(Bodies.Num()) * BodyStateSize);
-		auto WriteUint16 = [&OutData](uint16 Value)
-		{
-			OutData.push_back(static_cast<uint8_t>(Value >> 8));
-			OutData.push_back(static_cast<uint8_t>(Value & 0xff));
-		};
-		auto WriteUint64 = [&OutData](uint64 Value)
-		{
-			for (int32 Shift = 56; Shift >= 0; Shift -= 8)
-				OutData.push_back(static_cast<uint8_t>((Value >> Shift) & 0xff));
-		};
-		auto WritePosition = [&WriteUint64](const agx::Vec3& Position)
-		{
-			for (int32 Axis = 0; Axis < 3; ++Axis)
-			{
-				const double Value = Position[Axis];
-				uint64 Bits;
-				static_assert(sizeof(Value) == sizeof(Bits), "Expected 64-bit doubles");
-				std::memcpy(&Bits, &Value, sizeof(Bits));
-				WriteUint64(Bits);
-			}
-		};
-		WriteUint64(static_cast<uint64>(Bodies.Num()));
-		const agx::Vec3 ReferencePosition =
-			Bodies.IsEmpty() ? agx::Vec3() : Bodies[0].GetNative()->Native->getPosition();
-		if (!ReferencePosition.isFinite())
-			return false;
-		WritePosition(ReferencePosition);
-		for (const FRigidBodyBarrier& Body : Bodies)
-		{
-			const agx::Vec3 Position = Body.GetNative()->Native->getPosition();
-			if (!Position.isFinite())
-				return false;
-			const agx::Vec3 Delta = Position - ReferencePosition;
-			bool bFitsInInt16 = true;
-			for (int32 Axis = 0; Axis < 3; ++Axis)
-				bFitsInInt16 &= FMath::IsFinite(Delta[Axis]) && Delta[Axis] >= -MaxPositionDelta &&
-								Delta[Axis] <= MaxPositionDelta;
-			if (bFitsInInt16)
-			{
-				for (int32 Axis = 0; Axis < 3; ++Axis)
-				{
-					const int16 Millimetres = static_cast<int16>(std::lround(Delta[Axis] * PositionScale));
-					WriteUint16(static_cast<uint16>(Millimetres));
-				}
-			}
-			else
-			{
-				for (int32 Axis = 0; Axis < 3; ++Axis)
-					WriteUint16(PositionEscape);
-				WritePosition(Position);
-			}
-			const agx::Quat Rotation = Body.GetNative()->Native->getRotation();
-			for (int32 Component = 0; Component < 4; ++Component)
-			{
-				if (!FMath::IsFinite(Rotation[Component]))
-					return false;
-				const double Value =
-					std::clamp(static_cast<double>(Rotation[Component]), -1.0, 1.0);
-				const int16 Quantized = static_cast<int16>(std::lround(Value * RotationScale));
-				WriteUint16(static_cast<uint16>(Quantized));
-			}
-			auto WriteVelocity = [&OutData](const agx::Vec3& Value)
-			{
-				for (int32 Axis = 0; Axis < 3; ++Axis)
-				{
-					const float Component = static_cast<float>(Value[Axis]);
-					if (!FMath::IsFinite(Component))
-						return false;
-					uint32 Bits;
-					std::memcpy(&Bits, &Component, sizeof(Bits));
-					for (int32 Shift = 24; Shift >= 0; Shift -= 8)
-						OutData.push_back(static_cast<uint8_t>(Bits >> Shift));
-				}
-				return true;
-			};
-			if (!WriteVelocity(Body.GetNative()->Native->getVelocity()) ||
-				!WriteVelocity(Body.GetNative()->Native->getAngularVelocity()))
-				return false;
-		}
-		return true;
+		return AGX_DistributedBodyState::Encode(NativeBodies, OutData);
 	}
 
 	class FUnrealApplicationLayer_Old final : public agxDistributed::Client
@@ -768,6 +587,14 @@ void FDistributedApplicationBarrier::SetSpawnEntityCallback(
 		Impl->Native->SetSpawnEntityCallback(MoveTemp(Callback));
 }
 
+void FDistributedApplicationBarrier::SetSimulationControlCallback(
+	FAGXDistributedSimulationControlCallback Callback)
+{
+	check(IsInGameThread());
+	if (Impl->Native != nullptr)
+		Impl->Native->SetSimulationControlCallback(MoveTemp(Callback));
+}
+
 void FDistributedApplicationBarrier::StartAndLoad(const FString& NodeIdentity, int32 StartTimeout)
 {
 	check(IsInGameThread());
@@ -784,6 +611,19 @@ void FDistributedApplicationBarrier::StartAndLoad(const FString& NodeIdentity, i
 		Event.Message = FString(UTF8_TO_TCHAR(Error.what()));
 		Impl->Events->Push(MoveTemp(Event));
 	}
+}
+
+void FDistributedApplicationBarrier::SetEnableSimulationSyncronizer(bool bEnable)
+{
+	check(IsInGameThread());
+	if (Impl->Native != nullptr)
+		Impl->Native->setEnableSimulationSyncronizer(bEnable);
+}
+
+bool FDistributedApplicationBarrier::GetEnableSimulationSyncronizer() const
+{
+	check(IsInGameThread());
+	return Impl->Native != nullptr && Impl->Native->getEnableSimulationSyncronizer();
 }
 
 void FDistributedApplicationBarrier::TriggerAllProcessing()
@@ -1262,6 +1102,7 @@ void FDistributedApplicationBarrier::Shutdown()
 	if (Impl->Native != nullptr)
 	{
 		Impl->Native->SetSpawnEntityCallback(FAGXDistributedSpawnEntityCallback());
+		Impl->Native->SetSimulationControlCallback(FAGXDistributedSimulationControlCallback());
 		Impl->Native->shutdownApplicationLayer();
 		Impl->Native = nullptr;
 	}

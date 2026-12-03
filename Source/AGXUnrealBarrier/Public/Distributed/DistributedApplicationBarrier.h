@@ -76,6 +76,9 @@ DECLARE_DELEGATE_RetVal_OneParam(
 	FAGXDistributedSpawnEntityResult, FAGXDistributedSpawnEntityCallback,
 	const FAGXDistributedEvent&);
 
+/** Invoked synchronously on the game thread for simulation start (true) or pause/stop (false). */
+DECLARE_DELEGATE_OneParam(FAGXDistributedSimulationControlCallback, bool);
+
 /** Owns the native AGX Distributed client without exposing AGX headers to AGXUnreal. */
 class AGXUNREALBARRIER_API FDistributedApplicationBarrier
 {
@@ -88,8 +91,13 @@ public:
 
 	bool Initialize(FSimulationBarrier& Simulation, const FString& ZenohEndpoint);
 	void SetSpawnEntityCallback(FAGXDistributedSpawnEntityCallback Callback);
+	void SetSimulationControlCallback(FAGXDistributedSimulationControlCallback Callback);
 	/** Start asynchronous connection and world loading from the game thread. */
 	void StartAndLoad(const FString& NodeIdentity = FString(), int32 StartTimeout = 60);
+	/** Attach or detach the native simulation synchronizer on the game thread. */
+	void SetEnableSimulationSyncronizer(bool bEnable);
+	/** True while the native simulation synchronizer is attached to the simulation. */
+	bool GetEnableSimulationSyncronizer() const;
 	/** Run native pre-collision processing on the game thread, including while physics is paused.
 	 */
 	void TriggerAllProcessing();

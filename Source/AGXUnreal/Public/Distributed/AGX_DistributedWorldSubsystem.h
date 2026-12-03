@@ -184,12 +184,11 @@ private:
 	UPROPERTY(Transient) TMap<FGuid, FAGX_DistributedPendingSpawn> SpawnRequests;
 	TSet<TWeakObjectPtr<UAGX_DistributedSpawnBubbleComponent>> SpawnBubbles;
 	TSet<uint64> RemovedEntityIds;
-	TArray<FAGXDistributedEvent> DeferredSpawnEvents;
-	TMap<uint64, FAGXDistributedEvent> DeferredEntityUpdates;
 	TMap<uint64, FString> EntityErrors;
 	TMap<uint64, TArray<EAGX_MotionControl>> OriginalMotionControls;
 	void CollectAndSendEntityUpdates(double TimeStamp);
 	void HandleEvent(const FAGXDistributedEvent& Event);
+	void HandleSimulationControlMessage(bool bStart);
 	FAGXDistributedSpawnEntityResult HandleSpawnEntityEvent(const FAGXDistributedEvent& Event);
 	FAGXDistributedSpawnEntityResult CollectSpawnedEntityObjects(uint64 EntityId, AActor& Actor);
 	void ApplyControlSignals(
@@ -198,7 +197,6 @@ private:
 		uint64 EntityId, FName SignalName, const FOpenPLX_Input*& OutInput);
 	AActor* FindSignalHandlerEntity(const UOpenPLX_SignalHandlerComponent& Component) const;
 	void OnSignalHandlerInitializing(UOpenPLX_SignalHandlerComponent& Component);
-	void processIncomingEntityUpdates(const FAGXDistributedEvent& Event);
 
 	// Actors are owned by the world. Do not keep destroyed entities alive.
 	TMap<uint64, TWeakObjectPtr<AActor>> EntityActors;
@@ -209,7 +207,6 @@ private:
 		CachedSignalHandlers;
 	TMap<TWeakObjectPtr<AActor>, std::shared_ptr<FOpenPLX_SignalRerouter>> ActorSignalRerouters;
 	FDelegateHandle SignalHandlerInitializingHandle;
-	TSet<uint64> ReportedUpdateErrors;
 	TSet<uint64> ReportedSendErrors;
 	TWeakObjectPtr<UAGX_Simulation> BoundSimulation;
 	FDelegateHandle PostStepHandle;
