@@ -7,6 +7,9 @@
 #include "Utilities/TestUtilities.h"
 #endif
 
+// Unreal Engine includes.
+#include "Misc/ScopeExit.h"
+
 // Standard library includes.
 #include <algorithm>
 #include <cmath>
@@ -18,6 +21,7 @@
 // AGX Dynamics includes.
 #include <BeginAGXIncludes.h>
 #include <agx/Quat.h>
+#include <agxDistributed/AgxApplicationLayer.h>
 #include <agxDistributed/AssetData.h>
 #include <agxDistributed/EntityData.h>
 #include <EndAGXIncludes.h>
@@ -350,7 +354,11 @@ bool FTestUtilities::TestDistributedIncomingBodyState(FString& OutError)
 bool AGX_DistributedBodyState::Apply(
 	const agx::RigidBodyRefVector& Bodies, const agxDistributed::EntityData& Data)
 {
-	const auto Updates = Data.getAssetData().getUpdates();
+	auto Updates = Data.getAssetData().getUpdates();
+	ON_SCOPE_EXIT
+	{
+		agxDistributed::AgxApplicationLayer::freeContainerMemory(Updates);
+	};
 	const auto Block = std::find_if(
 		Updates.begin(), Updates.end(),
 		[](const auto& Entry) { return Entry.first == RigidBodyBlockId; });
