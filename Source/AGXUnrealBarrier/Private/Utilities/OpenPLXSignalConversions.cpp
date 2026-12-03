@@ -286,7 +286,7 @@ namespace
 	// This descriptor selects existing inverse conversion rules; it does not read a model output.
 	FOpenPLX_Output GetConversionOutput(const FOpenPLX_Input& Input)
 	{
-		EOpenPLX_OutputType Type = EOpenPLX_OutputType::Unsupported;
+		EOpenPLX_OutputType Type = EOpenPLX_OutputType::Unknown;
 		switch (Input.Type)
 		{
 			case EOpenPLX_InputType::DurationInput:
