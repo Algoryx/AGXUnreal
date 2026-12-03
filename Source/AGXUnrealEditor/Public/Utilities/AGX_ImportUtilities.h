@@ -22,7 +22,10 @@ class FContactMaterialBarrier;
 class UAGX_ShapeContactMergeSplitThresholds;
 class UAGX_ConstraintMergeSplitThresholds;
 class UAGX_ContactMaterial;
+class UAGX_CameraLensBase;
+class UAGX_CameraPhotodetectorBase;
 class UAGX_LidarModelParameters;
+class UAGX_LensDistortionBase;
 class UAGX_MergeSplitThresholdsBase;
 class UAGX_ShapeMaterial;
 class UAGX_TerrainWheelSettings;
@@ -113,6 +116,7 @@ public:
 	static FString GetImportRenderStaticMeshDirectoryName();
 	static FString GetImportShovelPropertiesDirectoryName();
 	static FString GetImportLidarModelParametersDirectoryName();
+	static FString GetImportCameraDirectoryName();
 	static FString GetImportSteeringParametersDirectoryName();
 	static FString GetImportTerrainWheelSettingsDirectoryName();
 	static FString GetImportTrackPropertiesDirectoryName();

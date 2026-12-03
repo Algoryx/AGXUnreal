@@ -9,11 +9,13 @@
 #include "BarrierOnly/OpenPLX/OpenPLXRefs.h"
 #include "OpenPLX/OpenPLX_Inputs.h"
 #include "OpenPLX/OpenPLX_Outputs.h"
+#include "OpenPLX/OpenPLXCameraColorOutputView.h"
 #include "OpenPLX/OpenPLXIMUOutputView.h"
 #include "OpenPLX/OpenPLXLidarOutputView.h"
 #include "OpenPLX/OpenPLX_SignalHandlerNativeAddresses.h"
 #include "OpenPLX/OpenPLXMappingBarriersCollection.h"
 #include "RigidBodyBarrier.h"
+#include "Sensors/CameraBackendBarrier.h"
 #include "Sensors/SensorEnvironmentBarrier.h"
 #include "Sensors/SensorRef.h"
 #include "SimulationBarrier.h"
@@ -28,16 +30,19 @@
 #include "agxOpenPLX/AgxOpenPlxApi.h"
 #include "openplx/ControlDispatch.h"
 #include "openplx/ControlInterface.h"
+#include "openplx/DetachedControl.h"
 #include "openplx/HeapControlInterface.h"
 #include "openplx/Math/Vec3.h"
 #include "openplx/Physics/Signals/BoolInputSignal.h"
 #include "openplx/Physics/Signals/IntInputSignal.h"
 #include "openplx/Physics/Signals/RealInputSignal.h"
 #include "openplx/Physics/Signals/Vec3InputSignal.h"
+#include "openplx/Sensors/Signals/CameraColorOutput.h"
 #include "EndAGXIncludes.h"
 
 // Standard library includes.
 #include <cstdint>
+#include <utility>
 
 FOpenPLXSignalHandler::FOpenPLXSignalHandler()
 	: AssemblyRef {new FAssemblyRef()}
@@ -101,8 +106,9 @@ void FOpenPLXSignalHandler::Init(
 		return;
 	}
 
+	FOpenPLXSignalHandlerRuntimeData RuntimeData;
 	auto Metadata = std::make_shared<agxopenplx::AgxMetadata>();
-	FPLXUtilitiesInternal::MapSensorOutput(System, Barriers, Metadata);
+	FPLXUtilitiesInternal::MapSensorOutput(System, Barriers, Metadata, RuntimeData);
 
 	std::shared_ptr<agxopenplx::AgxObjectMap> AgxObjectMap;
 	if (FPLXUtilitiesInternal::HasInputs(System.get()) ||
@@ -113,9 +119,9 @@ void FOpenPLXSignalHandler::Init(
 
 		agxSensor::EnvironmentRef EnvironmentAGX =
 			Environment != nullptr && Environment->HasNative() ? Environment->GetNative()->Native : nullptr;
-		agxSDK::MaterialManager* MaterialManager = Simulation.GetNative()->Native->getMaterialManager();
 		AgxObjectMap = agxopenplx::AgxObjectMap::create(
-			AssemblyRef->Native, MaterialManager, PlxPowerLine, EnvironmentAGX, agxopenplx::AgxObjectMapMode::Name);
+			AssemblyRef->Native, nullptr, PlxPowerLine, EnvironmentAGX,
+			agxopenplx::AgxObjectMapMode::Name);
 	}
 
 	/*
@@ -148,9 +154,9 @@ void FOpenPLXSignalHandler::Init(
 	}
 
 	ControlInterface->prepare_controls();
-	ModelData->HeapControlInterfaces.insert(
-		{AssemblyRef->Native.get(),
-		 std::make_shared<openplx::HeapControlInterface>(ControlInterface)});
+	RuntimeData.HeapControlInterface = std::make_shared<openplx::HeapControlInterface>(ControlInterface);
+	ModelData->RuntimeDataByAssembly.insert(
+		{AssemblyRef->Native.get(), std::move(RuntimeData)});
 
 	bIsInitialized = true;
 }
@@ -162,6 +168,53 @@ bool FOpenPLXSignalHandler::IsInitialized() const
 
 namespace OpenPLXSignalHandler_helpers
 {
+	template <typename ControlT>
+	bool CanUseConversion(const ControlT& Control, bool bConvertUnits)
+	{
+		using Type = decltype(Control.Type);
+		if (!bConvertUnits || Control.Type != Type::Unknown)
+			return true;
+		UE_LOG(
+			LogAGX, Warning,
+			TEXT("OpenPLX Signal Handler: Cannot convert units for '%s' ('%s') because its "
+				 "effective physical type is unknown. Disable Convert Units to use model values."),
+			*Control.Name.ToString(), *Control.Alias.ToString());
+		return false;
+	}
+
+	// Raw values retain the OpenPLX model's units, axes and component order.
+	template <typename ValueT>
+	ValueT ToModelValue(ValueT Value)
+	{
+		return Value;
+	}
+
+	agx::Vec2 ToModelValue(const FVector2D& Value)
+	{
+		return {Value.X, Value.Y};
+	}
+
+	agx::Vec3 ToModelValue(const FVector& Value)
+	{
+		return {Value.X, Value.Y, Value.Z};
+	}
+
+	template <typename ValueT>
+	ValueT ToUnrealValue(ValueT Value)
+	{
+		return Value;
+	}
+
+	FVector2D ToUnrealValue(const agx::Vec2& Value)
+	{
+		return {Value.x(), Value.y()};
+	}
+
+	FVector ToUnrealValue(const agx::Vec3& Value)
+	{
+		return {Value.x(), Value.y(), Value.z()};
+	}
+
 	// Visual Studio versions before 14.44 have a 'static_assert' bug causing assert that shouldn't
 	// fire to fire, which we work around by making a template-type dependent 'false' literal.
 	template <typename>
@@ -198,19 +251,6 @@ namespace OpenPLXSignalHandler_helpers
 		openplx::HeapControlInterface& Interface, const std::string& Name)
 	{
 		std::optional<int64_t> ValueMaybe = Interface.read<int64_t>(Name);
-		return Convert(ValueMaybe);
-	}
-
-	bool InterfaceWriteUnsignedInteger(
-		openplx::HeapControlInterface& Interface, const std::string& Name, const uint64_t Value)
-	{
-		return Interface.write(Name, Value);
-	}
-
-	TOptional<uint64_t> InterfaceReadUnsignedInteger(
-		openplx::HeapControlInterface& Interface, const std::string& Name)
-	{
-		std::optional<uint64_t> ValueMaybe = Interface.read<uint64_t>(Name);
 		return Convert(ValueMaybe);
 	}
 
@@ -538,8 +578,6 @@ namespace OpenPLXSignalHandler_helpers
 		bool (*)(openplx::HeapControlInterface&, const std::string&, bool);
 	using IntWriteFuncPtr =
 		bool (*)(openplx::HeapControlInterface&, const std::string&, int64_t);
-	using UIntWriteFuncPtr =
-		bool (*)(openplx::HeapControlInterface&, const std::string&, uint64_t);
 	using RealWriteFuncPtr =
 		bool (*)(openplx::HeapControlInterface&, const std::string&, agx::Real);
 	using Vec2WriteFuncPtr =
@@ -551,8 +589,6 @@ namespace OpenPLXSignalHandler_helpers
 		TOptional<bool> (*)(openplx::HeapControlInterface&, const std::string&);
 	using IntReadFuncPtr =
 		TOptional<int64_t> (*)(openplx::HeapControlInterface&, const std::string&);
-	using UIntReadFuncPtr =
-		TOptional<uint64_t> (*)(openplx::HeapControlInterface&, const std::string&);
 	using RealReadFuncPtr =
 		TOptional<agx::Real> (*)(openplx::HeapControlInterface&, const std::string&);
 	using Vec2ReadFuncPtr =
@@ -582,13 +618,6 @@ namespace OpenPLXSignalHandler_helpers
 	{
 		using Write = IntWriteFuncPtr;
 		using Read = IntReadFuncPtr;
-	};
-
-	template <>
-	struct SelectInterfaceFunction<uint64_t>
-	{
-		using Write = UIntWriteFuncPtr;
-		using Read = UIntReadFuncPtr;
 	};
 
 	template <>
@@ -632,63 +661,59 @@ namespace OpenPLXSignalHandler_helpers
 	template <>
 	BoolWriteFuncPtr GetInterfaceWriteFunction<bool>(const FOpenPLX_Input& Input)
 	{
-		return FOpenPLX_Utilities::IsBooleanType(Input.Type) ? InterfaceWriteBool : nullptr;
+		return (FOpenPLX_Utilities::GetResolvedValueLayout(Input) == EOpenPLX_ValueLayout::Boolean)
+				   ? InterfaceWriteBool
+				   : nullptr;
 	}
 
 	template <>
 	BoolReadFuncPtr GetInterfaceReadFunction<bool>(const FOpenPLX_Output& Input)
 	{
-		return FOpenPLX_Utilities::IsBooleanType(Input.Type) ? InterfaceReadBool : nullptr;
+		return (FOpenPLX_Utilities::GetResolvedValueLayout(Input) == EOpenPLX_ValueLayout::Boolean)
+				   ? InterfaceReadBool
+				   : nullptr;
 	}
 
 	template <>
 	IntWriteFuncPtr GetInterfaceWriteFunction<int64_t>(const FOpenPLX_Input& Input)
 	{
-		return FOpenPLX_Utilities::IsIntegerType(Input.Type) ? InterfaceWriteSignedInteger
-															 : nullptr;
+		return (FOpenPLX_Utilities::GetResolvedValueLayout(Input) == EOpenPLX_ValueLayout::Integer)
+				   ? InterfaceWriteSignedInteger
+				   : nullptr;
 	}
 
 	template <>
 	IntReadFuncPtr GetInterfaceReadFunction<int64_t>(const FOpenPLX_Output& Output)
 	{
-		return FOpenPLX_Utilities::IsIntegerType(Output.Type) ? InterfaceReadSignedInteger
-															  : nullptr;
-	}
-
-	template <>
-	UIntWriteFuncPtr GetInterfaceWriteFunction<uint64_t>(const FOpenPLX_Input& Input)
-	{
-		return FOpenPLX_Utilities::IsUnsignedIntegerType(Input.Type) ? InterfaceWriteUnsignedInteger
-																	 : nullptr;
-	}
-
-	template <>
-	UIntReadFuncPtr GetInterfaceReadFunction<uint64_t>(const FOpenPLX_Output& Output)
-	{
-		return FOpenPLX_Utilities::IsUnsignedIntegerType(Output.Type) ? InterfaceReadUnsignedInteger
-																	  : nullptr;
+		return (FOpenPLX_Utilities::GetResolvedValueLayout(Output) == EOpenPLX_ValueLayout::Integer)
+				   ? InterfaceReadSignedInteger
+				   : nullptr;
 	}
 
 	template <>
 	RealWriteFuncPtr GetInterfaceWriteFunction<agx::Real>(const FOpenPLX_Input& Input)
 	{
-		return FOpenPLX_Utilities::IsRealType(Input.Type) ? InterfaceWriteReal : nullptr;
+		return (FOpenPLX_Utilities::GetResolvedValueLayout(Input) == EOpenPLX_ValueLayout::Real)
+				   ? InterfaceWriteReal
+				   : nullptr;
 	}
 
 	template <>
 	RealReadFuncPtr GetInterfaceReadFunction<agx::Real>(const FOpenPLX_Output& Output)
 	{
-		return FOpenPLX_Utilities::IsRealType(Output.Type) ? InterfaceReadReal : nullptr;
+		return (FOpenPLX_Utilities::GetResolvedValueLayout(Output) == EOpenPLX_ValueLayout::Real)
+				   ? InterfaceReadReal
+				   : nullptr;
 	}
 
 	template <>
 	Vec2WriteFuncPtr GetInterfaceWriteFunction<agx::Vec2>(const FOpenPLX_Input& Input)
 	{
-		if (FOpenPLX_Utilities::IsRangeType(Input.Type))
+		if (FOpenPLX_Utilities::GetResolvedValueLayout(Input) == EOpenPLX_ValueLayout::RangeReal)
 		{
 			return InterfaceWriteRangeReal;
 		}
-		if (FOpenPLX_Utilities::IsVector2Type(Input.Type))
+		if (FOpenPLX_Utilities::GetResolvedValueLayout(Input) == EOpenPLX_ValueLayout::Vector2)
 		{
 			return InterfaceWriteVector2;
 		}
@@ -698,11 +723,11 @@ namespace OpenPLXSignalHandler_helpers
 	template <>
 	Vec2ReadFuncPtr GetInterfaceReadFunction<agx::Vec2>(const FOpenPLX_Output& Output)
 	{
-		if (FOpenPLX_Utilities::IsRangeType(Output.Type))
+		if (FOpenPLX_Utilities::GetResolvedValueLayout(Output) == EOpenPLX_ValueLayout::RangeReal)
 		{
 			return InterfaceReadRangeReal;
 		}
-		if (FOpenPLX_Utilities::IsVector2Type(Output.Type))
+		if (FOpenPLX_Utilities::GetResolvedValueLayout(Output) == EOpenPLX_ValueLayout::Vector2)
 		{
 			return InterfaceReadVector2;
 		}
@@ -712,11 +737,11 @@ namespace OpenPLXSignalHandler_helpers
 	template <>
 	Vec3WriteFuncPtr GetInterfaceWriteFunction<agx::Vec3>(const FOpenPLX_Input& Input)
 	{
-		if (FOpenPLX_Utilities::IsRPYType(Input.Type))
+		if (FOpenPLX_Utilities::GetResolvedValueLayout(Input) == EOpenPLX_ValueLayout::RPY)
 		{
 			return InterfaceWriteRPY;
 		}
-		if (FOpenPLX_Utilities::IsVectorType(Input.Type))
+		if (FOpenPLX_Utilities::GetResolvedValueLayout(Input) == EOpenPLX_ValueLayout::Vector3)
 		{
 			return InterfaceWriteVector3;
 		}
@@ -726,11 +751,11 @@ namespace OpenPLXSignalHandler_helpers
 	template <>
 	Vec3ReadFuncPtr GetInterfaceReadFunction<agx::Vec3>(const FOpenPLX_Output& Output)
 	{
-		if (FOpenPLX_Utilities::IsRPYType(Output.Type))
+		if (FOpenPLX_Utilities::GetResolvedValueLayout(Output) == EOpenPLX_ValueLayout::RPY)
 		{
 			return InterfaceReadRPY;
 		}
-		if (FOpenPLX_Utilities::IsVectorType(Output.Type))
+		if (FOpenPLX_Utilities::GetResolvedValueLayout(Output) == EOpenPLX_ValueLayout::Vector3)
 		{
 			return InterfaceReadVector3;
 		}
@@ -744,7 +769,7 @@ namespace OpenPLXSignalHandler_helpers
 	template <typename ValuePLXT, typename ValueUnrealT, typename ConvertFuncT>
 	bool SendImpl(
 		const FOpenPLX_Input& Input, ValueUnrealT ValueUnreal,
-		openplx::HeapControlInterface* Interface, ConvertFuncT ConvertFunc)
+		openplx::HeapControlInterface* Interface, ConvertFuncT ConvertFunc, bool bConvertUnits)
 	{
 		if (Interface == nullptr)
 		{
@@ -758,7 +783,11 @@ namespace OpenPLXSignalHandler_helpers
 			return false;
 		}
 
-		TOptional<ValuePLXT> ValuePLXMaybe = ConvertFunc(Input, ValueUnreal);
+		if (!CanUseConversion(Input, bConvertUnits))
+			return false;
+		TOptional<ValuePLXT> ValuePLXMaybe = bConvertUnits
+												 ? ConvertFunc(Input, ValueUnreal)
+												 : TOptional<ValuePLXT>(ToModelValue(ValueUnreal));
 		if (!ValuePLXMaybe)
 		{
 			UE_LOG(
@@ -810,7 +839,7 @@ namespace OpenPLXSignalHandler_helpers
 	template <typename ValuePLXT, typename ValueUnrealT, typename ConvertFuncT>
 	bool ReceiveImpl(
 		const FOpenPLX_Output& Output, ValueUnrealT& OutValue,
-		openplx::HeapControlInterface* Interface, ConvertFuncT ConvertFunc)
+		openplx::HeapControlInterface* Interface, ConvertFuncT ConvertFunc, bool bConvertUnits)
 	{
 		OutValue = {};
 		if (Interface == nullptr)
@@ -824,6 +853,9 @@ namespace OpenPLXSignalHandler_helpers
 				*Output.Name.ToString(), *Output.Alias.ToString());
 			return false;
 		}
+
+		if (!CanUseConversion(Output, bConvertUnits))
+			return false;
 
 		std::string Name = Convert(Output.Name.ToString());
 		auto ReadFunc = GetInterfaceReadFunction<ValuePLXT>(Output);
@@ -851,7 +883,9 @@ namespace OpenPLXSignalHandler_helpers
 			return false;
 		}
 
-		TOptional<ValueUnrealT> ConvertedMaybe = ConvertFunc(Output, *ValuePLXMaybe);
+		TOptional<ValueUnrealT> ConvertedMaybe =
+			bConvertUnits ? ConvertFunc(Output, *ValuePLXMaybe)
+						  : TOptional<ValueUnrealT>(ToUnrealValue(*ValuePLXMaybe));
 		if (!ConvertedMaybe)
 		{
 			UE_LOG(
@@ -877,116 +911,246 @@ namespace OpenPLXSignalHandler_helpers
 // End of helper functions, start of member function implementations.
 //
 
-bool FOpenPLXSignalHandler::Send(const FOpenPLX_Input& Input, double Value)
+bool FOpenPLXSignalHandler::Send(const FOpenPLX_Input& Input, double Value, bool bConvertUnits)
 {
 	using namespace OpenPLXSignalHandler_helpers;
 	check(IsInitialized());
 	return OpenPLXSignalHandler_helpers::SendImpl<agx::Real>(
-		Input, Value, GetHeapControlInterface(), FOpenPLXSignalConversions::ConvertRealToPLX);
+		Input, Value, GetHeapControlInterface(), FOpenPLXSignalConversions::ConvertRealToPLX,
+		bConvertUnits);
 }
 
-bool FOpenPLXSignalHandler::Receive(const FOpenPLX_Output& Output, double& OutValue)
+bool FOpenPLXSignalHandler::Receive(
+	const FOpenPLX_Output& Output, double& OutValue, bool bConvertUnits)
 {
 	using namespace OpenPLXSignalHandler_helpers;
 	check(IsInitialized());
 	return ReceiveImpl<agx::Real>(
-		Output, OutValue, GetHeapControlInterface(),
-		FOpenPLXSignalConversions::ConvertRealToUnreal);
+		Output, OutValue, GetHeapControlInterface(), FOpenPLXSignalConversions::ConvertRealToUnreal,
+		bConvertUnits);
 }
 
-bool FOpenPLXSignalHandler::Send(const FOpenPLX_Input& Input, const FVector2D& Value)
+bool FOpenPLXSignalHandler::Send(
+	const FOpenPLX_Input& Input, const FVector2D& Value, bool bConvertUnits)
 {
 	using namespace OpenPLXSignalHandler_helpers;
 	check(IsInitialized());
 	return SendImpl<agx::Vec2>(
 		Input, Value, GetHeapControlInterface(),
-		FOpenPLXSignalConversions::ConvertVector2ToPLXValue);
+		FOpenPLXSignalConversions::ConvertVector2ToPLXValue, bConvertUnits);
 }
 
-bool FOpenPLXSignalHandler::Receive(const FOpenPLX_Output& Output, FVector2D& OutValue)
+bool FOpenPLXSignalHandler::Receive(
+	const FOpenPLX_Output& Output, FVector2D& OutValue, bool bConvertUnits)
 {
 	using namespace OpenPLXSignalHandler_helpers;
 	check(IsInitialized());
 	return ReceiveImpl<agx::Vec2>(
 		Output, OutValue, GetHeapControlInterface(),
-		FOpenPLXSignalConversions::ConvertVector2ValueToUnreal);
+		FOpenPLXSignalConversions::ConvertVector2ValueToUnreal, bConvertUnits);
 }
 
-bool FOpenPLXSignalHandler::Send(const FOpenPLX_Input& Input, const FVector& Value)
+bool FOpenPLXSignalHandler::Send(
+	const FOpenPLX_Input& Input, const FVector& Value, bool bConvertUnits)
 {
 	using namespace OpenPLXSignalHandler_helpers;
 	check(IsInitialized());
 	return SendImpl<agx::Vec3>(
 		Input, Value, GetHeapControlInterface(),
-		FOpenPLXSignalConversions::ConvertVector3ToPLXValue);
+		FOpenPLXSignalConversions::ConvertVector3ToPLXValue, bConvertUnits);
 }
 
-bool FOpenPLXSignalHandler::Receive(const FOpenPLX_Output& Output, FVector& OutValue)
+bool FOpenPLXSignalHandler::Receive(
+	const FOpenPLX_Output& Output, FVector& OutValue, bool bConvertUnits)
 {
 	using namespace OpenPLXSignalHandler_helpers;
 	check(IsInitialized());
 	return ReceiveImpl<agx::Vec3>(
 		Output, OutValue, GetHeapControlInterface(),
-		FOpenPLXSignalConversions::ConvertVector3ValueToUnreal);
+		FOpenPLXSignalConversions::ConvertVector3ValueToUnreal, bConvertUnits);
 }
 
-bool FOpenPLXSignalHandler::Send(const FOpenPLX_Input& Input, int64 Value)
+bool FOpenPLXSignalHandler::Send(const FOpenPLX_Input& Input, int64 Value, bool bConvertUnits)
 {
 	using namespace OpenPLXSignalHandler_helpers;
 	check(IsInitialized());
 	return SendImpl<int64_t>(
-		Input, Value, GetHeapControlInterface(), FOpenPLXSignalConversions::ConvertIntegerToPLX);
+		Input, Value, GetHeapControlInterface(), FOpenPLXSignalConversions::ConvertIntegerToPLX,
+		bConvertUnits);
 }
 
-bool FOpenPLXSignalHandler::Receive(const FOpenPLX_Output& Output, int64& OutValue)
+bool FOpenPLXSignalHandler::Receive(
+	const FOpenPLX_Output& Output, int64& OutValue, bool bConvertUnits)
 {
 	using namespace OpenPLXSignalHandler_helpers;
 	check(IsInitialized());
 	return ReceiveImpl<int64_t>(
 		Output, OutValue, GetHeapControlInterface(),
-		FOpenPLXSignalConversions::ConvertIntegerToUnreal);
+		FOpenPLXSignalConversions::ConvertIntegerToUnreal, bConvertUnits);
 }
 
-bool FOpenPLXSignalHandler::Send(const FOpenPLX_Input& Input, bool Value)
+bool FOpenPLXSignalHandler::Send(const FOpenPLX_Input& Input, bool Value, bool bConvertUnits)
 {
 	using namespace OpenPLXSignalHandler_helpers;
 	check(IsInitialized());
 	return SendImpl<bool>(
-		Input, Value, GetHeapControlInterface(), FOpenPLXSignalConversions::ConvertBooleanToPLX);
+		Input, Value, GetHeapControlInterface(), FOpenPLXSignalConversions::ConvertBooleanToPLX,
+		bConvertUnits);
 }
 
-bool FOpenPLXSignalHandler::Receive(const FOpenPLX_Output& Output, bool& OutValue)
+bool FOpenPLXSignalHandler::Receive(
+	const FOpenPLX_Output& Output, bool& OutValue, bool bConvertUnits)
 {
 	using namespace OpenPLXSignalHandler_helpers;
 	check(IsInitialized());
 	return ReceiveImpl<bool>(
 		Output, OutValue, GetHeapControlInterface(),
-		FOpenPLXSignalConversions::ConvertBooleanToUnreal);
+		FOpenPLXSignalConversions::ConvertBooleanToUnreal, bConvertUnits);
 }
 
 FHeapControlInterfacePtr FOpenPLXSignalHandler::GetHeapControlInterface()
 {
-	return const_cast<const FOpenPLXSignalHandler*>(this)->GetHeapControlInterface();
+	return std::as_const(*this).GetHeapControlInterface();
 }
 
 const FHeapControlInterfacePtr FOpenPLXSignalHandler::GetHeapControlInterface() const
 {
+	const FOpenPLXSignalHandlerRuntimeData* RuntimeData = GetRuntimeData();
+	return RuntimeData == nullptr ? FHeapControlInterfacePtr {nullptr} :
+		FHeapControlInterfacePtr {RuntimeData->HeapControlInterface.get()};
+}
+
+FOpenPLXSignalHandlerRuntimeData* FOpenPLXSignalHandler::GetRuntimeData()
+{
+	return const_cast<FOpenPLXSignalHandlerRuntimeData*>(
+		std::as_const(*this).GetRuntimeData());
+}
+
+const FOpenPLXSignalHandlerRuntimeData* FOpenPLXSignalHandler::GetRuntimeData() const
+{
 	if (ModelRegistry == nullptr)
-		return {nullptr};
+		return nullptr;
 
 	FOpenPLXModelData* ModelData = ModelRegistry->GetModelData(ModelHandle);
 	if (ModelData == nullptr)
-		return {nullptr};
+		return nullptr;
 
-	auto It = ModelData->HeapControlInterfaces.find(AssemblyRef->Native.get());
-	if (It == ModelData->HeapControlInterfaces.end())
-		return {nullptr};
+	auto It = ModelData->RuntimeDataByAssembly.find(AssemblyRef->Native.get());
+	if (It == ModelData->RuntimeDataByAssembly.end())
+		return nullptr;
 
-	return {It->second.get()};
+	return &It->second;
+}
+
+bool FOpenPLXSignalHandler::ReceiveCameraColorOutput(
+	const FOpenPLX_Output& Output, FOpenPLXCameraColorOutputView& OutOutput)
+{
+	check(IsInitialized());
+
+	openplx::HeapControlInterface* Interface = GetHeapControlInterface();
+	if (Interface == nullptr)
+	{
+		UE_LOG(
+			LogAGX, Warning,
+			TEXT(
+				"OpenPLX Signal Handler: Tried to receive Camera Color output '%s' ('%s') through "
+				"the Control Interface, but don't have a Control Interface pointer."),
+			*Output.Name.ToString(), *Output.Alias.ToString());
+		return false;
+	}
+
+	OutOutput = FOpenPLXCameraColorOutputView();
+	FOpenPLXCameraColorOutputViewRef* OutputRef = OutOutput.GetNative();
+
+	const std::shared_ptr<openplx::ControlInterface>& ControlInterface =
+		Interface->get_control_interface();
+	if (ControlInterface == nullptr)
+	{
+		UE_LOG(
+			LogAGX, Warning,
+			TEXT(
+				"OpenPLX Signal Handler: Could not get the Control Interface while receiving Camera "
+				"Color output '%s' ('%s')."),
+			*Output.Name.ToString(), *Output.Alias.ToString());
+		return false;
+	}
+
+	const uint32 ControlKey =
+		ControlInterface->lookup_control_key_from_name(Convert(Output.Name.ToString()));
+	const std::shared_ptr<openplx::DetachedControl> Control =
+		ControlInterface->lookup_detached_control(ControlKey);
+	if (Control == nullptr || !Control->is_output())
+	{
+		UE_LOG(
+			LogAGX, Warning,
+			TEXT(
+				"OpenPLX Signal Handler: Could not get the output control for Camera Color output "
+				"'%s' ('%s')."),
+			*Output.Name.ToString(), *Output.Alias.ToString());
+		return false;
+	}
+
+	OutputRef->CameraColorOutput =
+		std::dynamic_pointer_cast<openplx::Sensors::Signals::CameraColorOutput>(
+			Control->get_attached_reference());
+	if (OutputRef->CameraColorOutput == nullptr)
+	{
+		UE_LOG(
+			LogAGX, Warning,
+			TEXT(
+				"OpenPLX Signal Handler: The output control for Camera Color output '%s' ('%s') "
+				"does not reference a CameraColorOutput."),
+			*Output.Name.ToString(), *Output.Alias.ToString());
+		return false;
+	}
+
+	FOpenPLXSignalHandlerRuntimeData* RuntimeData = GetRuntimeData();
+	if (RuntimeData == nullptr)
+	{
+		UE_LOG(
+			LogAGX, Warning,
+			TEXT(
+				"OpenPLX Signal Handler: Could not get runtime data while receiving Camera Color "
+				"output '%s' ('%s')."),
+			*Output.Name.ToString(), *Output.Alias.ToString());
+		return false;
+	}
+
+	const auto NativeOutputIt = RuntimeData->CameraColorOutputs.find(
+		OutputRef->CameraColorOutput.get());
+	if (NativeOutputIt == RuntimeData->CameraColorOutputs.end())
+	{
+		UE_LOG(
+			LogAGX, Warning,
+			TEXT(
+				"OpenPLX Signal Handler: Could not find the native AGX Camera Color output for "
+				"OpenPLX output '%s' ('%s')."),
+			*Output.Name.ToString(), *Output.Alias.ToString());
+		return false;
+	}
+
+	// prepare_read invokes the OpenPLX output handler. Stage first so that handler observes the
+	// frame currently held by the Unreal camera backend.
+	FCameraBackendBarrier::GetInstance().StageUnreadDataIfExists(
+		reinterpret_cast<uint64>(NativeOutputIt->second.get()));
+	OutputRef->Marshalling = Interface->prepare_read(Convert(Output.Name.ToString()));
+
+	if (!OutOutput.HasNative())
+	{
+		UE_LOG(
+			LogAGX, Warning,
+			TEXT(
+				"OpenPLX Signal Handler: Could not read Camera Color output '%s' ('%s') through "
+				"the Control Interface because a marshalling object could not be created."),
+			*Output.Name.ToString(), *Output.Alias.ToString());
+		return false;
+	}
+
+	return true;
 }
 
 bool FOpenPLXSignalHandler::ReceiveLidarOutput(
-	const FOpenPLX_Output& Output, FOpenPLXLidarOutputView& OutOutput)
+	const FOpenPLX_Output& Output, FOpenPLXLidarOutputView& OutOutput, bool bConvertUnits)
 {
 	check(IsInitialized());
 
@@ -1002,7 +1166,21 @@ bool FOpenPLXSignalHandler::ReceiveLidarOutput(
 		return false;
 	}
 
+	if (!OpenPLXSignalHandler_helpers::CanUseConversion(Output, bConvertUnits))
+		return false;
+	if (FOpenPLX_Utilities::GetResolvedValueLayout(Output) != EOpenPLX_ValueLayout::Lidar)
+	{
+		UE_LOG(
+			LogAGX, Warning,
+			TEXT(
+				"OpenPLX Signal Handler: Cannot receive Lidar output '%s' ('%s') because its "
+				"value layout is not Lidar."),
+			*Output.Name.ToString(), *Output.Alias.ToString());
+		return false;
+	}
+
 	OutOutput = FOpenPLXLidarOutputView();
+	OutOutput.GetNative()->bConvertUnits = bConvertUnits;
 	OutOutput.GetNative()->Marshalling = Interface->prepare_read(Convert(Output.Name.ToString()));
 	if (!OutOutput.HasNative())
 	{
@@ -1019,7 +1197,7 @@ bool FOpenPLXSignalHandler::ReceiveLidarOutput(
 }
 
 bool FOpenPLXSignalHandler::ReceiveIMUOutput(
-	const FOpenPLX_Output& Output, FOpenPLXIMUOutputView& OutOutput)
+	const FOpenPLX_Output& Output, FOpenPLXIMUOutputView& OutOutput, bool bConvertUnits)
 {
 	check(IsInitialized());
 
@@ -1035,7 +1213,21 @@ bool FOpenPLXSignalHandler::ReceiveIMUOutput(
 		return false;
 	}
 
+	if (!OpenPLXSignalHandler_helpers::CanUseConversion(Output, bConvertUnits))
+		return false;
+	if (FOpenPLX_Utilities::GetResolvedValueLayout(Output) != EOpenPLX_ValueLayout::IMU)
+	{
+		UE_LOG(
+			LogAGX, Warning,
+			TEXT(
+				"OpenPLX Signal Handler: Cannot receive IMU output '%s' ('%s') because its "
+				"value layout is not IMU."),
+			*Output.Name.ToString(), *Output.Alias.ToString());
+		return false;
+	}
+
 	OutOutput = FOpenPLXIMUOutputView();
+	OutOutput.GetNative()->bConvertUnits = bConvertUnits;
 	OutOutput.GetNative()->Marshalling = Interface->prepare_read(Convert(Output.Name.ToString()));
 	if (!OutOutput.HasNative())
 	{
@@ -1056,7 +1248,7 @@ void FOpenPLXSignalHandler::ReleaseNatives()
 	FOpenPLXModelData* ModelData = ModelRegistry->GetModelData(ModelHandle);
 	if (ModelData)
 	{
-		ModelData->HeapControlInterfaces.erase(AssemblyRef->Native.get());
+		ModelData->RuntimeDataByAssembly.erase(AssemblyRef->Native.get());
 	}
 
 	ModelRegistry = nullptr;

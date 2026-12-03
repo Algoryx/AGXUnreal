@@ -10,7 +10,7 @@
 
 #include "OpenPLXIMUOutputView.generated.h"
 
-struct FOpenPLXIMUOutputViewRef;
+struct FOpenPLXMarshallingRef;
 
 /**
  * View into IMU output data received through OpenPLX.
@@ -19,6 +19,9 @@ struct FOpenPLXIMUOutputViewRef;
  * data is copied until data is requested. A newly received view is only valid until another
  * OpenPLX signal receive operation is called since it reuses the underlying Control Interface
  * buffer. Call MakePersistant before storing the view for later use.
+ * When received with Convert Units disabled, data getters return model components unchanged
+ * instead of Unreal units and coordinates. World-space helpers apply the supplied transform
+ * to those components; that transform must use the same units and coordinate basis.
  */
 USTRUCT(BlueprintType)
 struct AGXUNREALBARRIER_API FOpenPLXIMUOutputView
@@ -26,7 +29,7 @@ struct AGXUNREALBARRIER_API FOpenPLXIMUOutputView
 	GENERATED_BODY()
 
 	FOpenPLXIMUOutputView();
-	FOpenPLXIMUOutputView(std::shared_ptr<FOpenPLXIMUOutputViewRef> Native);
+	FOpenPLXIMUOutputView(std::shared_ptr<FOpenPLXMarshallingRef> Native);
 
 	bool HasNative() const;
 
@@ -56,9 +59,9 @@ struct AGXUNREALBARRIER_API FOpenPLXIMUOutputView
 	 */
 	bool MakePersistant();
 
-	FOpenPLXIMUOutputViewRef* GetNative();
-	const FOpenPLXIMUOutputViewRef* GetNative() const;
+	FOpenPLXMarshallingRef* GetNative();
+	const FOpenPLXMarshallingRef* GetNative() const;
 
 private:
-	std::shared_ptr<FOpenPLXIMUOutputViewRef> NativeRef;
+	std::shared_ptr<FOpenPLXMarshallingRef> NativeRef;
 };

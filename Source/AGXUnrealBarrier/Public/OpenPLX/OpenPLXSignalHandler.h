@@ -16,9 +16,11 @@ class FSimulationBarrier;
 struct FAssemblyRef;
 struct FHeapControlInterfacePtr;
 struct FOpenPLX_Input;
+struct FOpenPLXCameraColorOutputView;
 struct FOpenPLXIMUOutputView;
 struct FOpenPLXLidarOutputView;
 struct FOpenPLX_Output;
+struct FOpenPLXSignalHandlerRuntimeData;
 struct FOpenPLX_SignalHandlerNativeAddresses;
 struct FOpenPLXMappingBarriersCollection;
 
@@ -39,33 +41,40 @@ public:
 	bool IsInitialized() const;
 
 	// Real.
-	bool Send(const FOpenPLX_Input& Input, double Value);
-	bool Receive(const FOpenPLX_Output& Output, double& OutValue);
+	bool Send(const FOpenPLX_Input& Input, double Value, bool bConvertUnits = true);
+	bool Receive(const FOpenPLX_Output& Output, double& OutValue, bool bConvertUnits = true);
 
 	// Ranges / Vec2.
-	bool Send(const FOpenPLX_Input& Input, const FVector2D& Value);
-	bool Receive(const FOpenPLX_Output& Output, FVector2D& OutValue);
+	bool Send(const FOpenPLX_Input& Input, const FVector2D& Value, bool bConvertUnits = true);
+	bool Receive(const FOpenPLX_Output& Output, FVector2D& OutValue, bool bConvertUnits = true);
 
 	// Vectors / Vec3.
-	bool Send(const FOpenPLX_Input& Input, const FVector& Value);
-	bool Receive(const FOpenPLX_Output& Output, FVector& OutValue);
+	bool Send(const FOpenPLX_Input& Input, const FVector& Value, bool bConvertUnits = true);
+	bool Receive(const FOpenPLX_Output& Output, FVector& OutValue, bool bConvertUnits = true);
 
 	// Integer.
-	bool Send(const FOpenPLX_Input& Input, int64 Value);
-	bool Receive(const FOpenPLX_Output& Output, int64& OutValue);
+	bool Send(const FOpenPLX_Input& Input, int64 Value, bool bConvertUnits = true);
+	bool Receive(const FOpenPLX_Output& Output, int64& OutValue, bool bConvertUnits = true);
 
 	// Boolean.
-	bool Send(const FOpenPLX_Input& Input, bool Value);
-	bool Receive(const FOpenPLX_Output& Output, bool& OutValue);
+	bool Send(const FOpenPLX_Input& Input, bool Value, bool bConvertUnits = true);
+	bool Receive(const FOpenPLX_Output& Output, bool& OutValue, bool bConvertUnits = true);
 
 	FHeapControlInterfacePtr GetHeapControlInterface();
 	const FHeapControlInterfacePtr GetHeapControlInterface() const;
 
+	/// Camera Color outputs.
+	bool ReceiveCameraColorOutput(
+		const FOpenPLX_Output& Output, FOpenPLXCameraColorOutputView& OutOutput);
+
 	/// Lidar outputs.
-	bool ReceiveLidarOutput(const FOpenPLX_Output& Output, FOpenPLXLidarOutputView& OutOutput);
+	bool ReceiveLidarOutput(
+		const FOpenPLX_Output& Output, FOpenPLXLidarOutputView& OutOutput,
+		bool bConvertUnits = true);
 
 	/// IMU outputs.
-	bool ReceiveIMUOutput(const FOpenPLX_Output& Output, FOpenPLXIMUOutputView& OutOutput);
+	bool ReceiveIMUOutput(
+		const FOpenPLX_Output& Output, FOpenPLXIMUOutputView& OutOutput, bool bConvertUnits = true);
 
 	void ReleaseNatives();
 
@@ -73,6 +82,9 @@ public:
 	FOpenPLX_SignalHandlerNativeAddresses GetNativeAddresses() const;
 
 private:
+	FOpenPLXSignalHandlerRuntimeData* GetRuntimeData();
+	const FOpenPLXSignalHandlerRuntimeData* GetRuntimeData() const;
+
 	bool bIsInitialized {false};
 	FOpenPLXModelRegistry* ModelRegistry {nullptr};
 	FOpenPLXModelRegistry::Handle ModelHandle {FOpenPLXModelRegistry::InvalidHandle};

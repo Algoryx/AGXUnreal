@@ -13,6 +13,13 @@
 #include "Sensors/AGX_CustomRayPatternParameters.h"
 #include "Sensors/AGX_GenericHorizontalSweepParameters.h"
 #include "Sensors/AGX_LidarOutputBase.h"
+#include "Sensors/AGX_LivoxAviaParameters.h"
+#include "Sensors/AGX_LivoxHAPParameters.h"
+#include "Sensors/AGX_LivoxHorizonParameters.h"
+#include "Sensors/AGX_LivoxMid360Parameters.h"
+#include "Sensors/AGX_LivoxMid40Parameters.h"
+#include "Sensors/AGX_LivoxMid70Parameters.h"
+#include "Sensors/AGX_LivoxTeleParameters.h"
 #include "Sensors/AGX_OusterOS0Parameters.h"
 #include "Sensors/AGX_OusterOS1Parameters.h"
 #include "Sensors/AGX_OusterOS2Parameters.h"
@@ -386,6 +393,27 @@ namespace AGX_LidarSensorComponent_helpers
 		if (auto Parameters = Cast<UAGX_OusterOS2Parameters>(&ModelParameters))
 			return Barrier.ReadModelParameters(*Parameters);
 
+		if (auto Parameters = Cast<UAGX_LivoxAviaParameters>(&ModelParameters))
+			return Barrier.ReadModelParameters(*Parameters);
+
+		if (auto Parameters = Cast<UAGX_LivoxHAPParameters>(&ModelParameters))
+			return Barrier.ReadModelParameters(*Parameters);
+
+		if (auto Parameters = Cast<UAGX_LivoxHorizonParameters>(&ModelParameters))
+			return Barrier.ReadModelParameters(*Parameters);
+
+		if (auto Parameters = Cast<UAGX_LivoxMid40Parameters>(&ModelParameters))
+			return Barrier.ReadModelParameters(*Parameters);
+
+		if (auto Parameters = Cast<UAGX_LivoxMid70Parameters>(&ModelParameters))
+			return Barrier.ReadModelParameters(*Parameters);
+
+		if (auto Parameters = Cast<UAGX_LivoxMid360Parameters>(&ModelParameters))
+			return Barrier.ReadModelParameters(*Parameters);
+
+		if (auto Parameters = Cast<UAGX_LivoxTeleParameters>(&ModelParameters))
+			return Barrier.ReadModelParameters(*Parameters);
+
 		if (auto Parameters = Cast<UAGX_GenericHorizontalSweepParameters>(&ModelParameters))
 			return Barrier.ReadModelParameters(*Parameters);
 
@@ -490,9 +518,6 @@ void UAGX_LidarSensorComponent::CopyFrom(const FSensorBarrier& Barrier, FAGX_Imp
 
 	ModelParameters = AGX_LidarSensorComponent_helpers::CreateModelParameters(
 		*this, LidarBarrier, *Context, ImportedModel);
-
-	AGX_CHECK(!Context->Sensors.Contains(ImportGuid));
-	Context->Sensors.Add(ImportGuid, this);
 }
 
 void UAGX_LidarSensorComponent::BeginPlay()
@@ -543,6 +568,30 @@ void UAGX_LidarSensorComponent::DestroyComponent(bool bPromoteChildren)
 		NiagaraSystemComponent->DestroyComponent();
 
 	Super::DestroyComponent(bPromoteChildren);
+}
+
+void UAGX_LidarSensorComponent::PostApplyToComponent()
+{
+	Super::PostApplyToComponent();
+
+	if (GIsReconstructingBlueprintInstances && HasNative() && GetWorld() &&
+		GetWorld()->IsGameWorld())
+	{
+		// Dynamic Components are not carried over when a Blueprint instance is reconstructed
+		// during Play.
+		if (bEnableRendering && NiagaraSystemAsset != nullptr)
+		{
+			NiagaraSystemComponent = UNiagaraFunctionLibrary::SpawnSystemAttached(
+				NiagaraSystemAsset, this, NAME_None, FVector::ZeroVector, FRotator::ZeroRotator,
+				FVector::OneVector, EAttachLocation::Type::KeepRelativeOffset, false,
+				ENCPoolMethod::None);
+		}
+
+		if (auto Se = UAGX_SensorEnvironmentSubsystem::GetFrom(this))
+		{
+			Se->AddLidar(this);
+		}
+	}
 }
 
 #if WITH_EDITOR
@@ -613,6 +662,9 @@ void UAGX_LidarSensorComponent::InitPropertyDispatcher()
 
 void UAGX_LidarSensorComponent::MarkOutputAsRead()
 {
+	if (bOpenPLXImported)
+		return; // OpenPLX imported sensors outputs are handled with OpenPLX signals.
+
 	if (HasNative())
 		GetNativeAsLidar()->MarkOutputAsRead();
 }
