@@ -3,7 +3,6 @@
 #include "Distributed/AGX_DistributedWorldSubsystem.h"
 
 // AGX Dynamics for Unreal includes.
-#include "AGX_InternalDelegateAccessor.h"
 #include "AGX_LogCategory.h"
 #include "AGX_RigidBodyComponent.h"
 #include "AGX_Simulation.h"
@@ -77,17 +76,13 @@ void UAGX_DistributedWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		Barrier.SetSimulationControlCallback(
 			FAGXDistributedSimulationControlCallback::CreateUObject(
 				this, &ThisClass::HandleSimulationControlMessage));
+		Barrier.SetApplySignalCallback(
+			FAGXDistributedApplySignalCallback::CreateUObject(
+				this, &ThisClass::ApplyControlSignal));
 		UE_LOG(
 			LogAGX, Log, TEXT("Starting AGX Distributed client; endpoint: %s"),
 			Scenario->ZenohEndpoint.IsEmpty() ? TEXT("default discovery")
 											  : *Scenario->ZenohEndpoint);
-		BoundSimulation = Simulation;
-
-		// TODO Distributed refactor: remove this
-		PostStepHandle =
-			FAGX_InternalDelegateAccessor::GetOnPostStepForwardInternal(*Simulation)
-				.AddUObject(this, &UAGX_DistributedWorldSubsystem::CollectAndSendEntityUpdates);
-
 		Barrier.StartAndLoad();
 	}
 }
@@ -103,15 +98,6 @@ void UAGX_DistributedWorldSubsystem::Deinitialize()
 
 void UAGX_DistributedWorldSubsystem::ShutdownClient()
 {
-	if (UAGX_Simulation* Simulation = BoundSimulation.Get())
-	{
-		// TODO Distributed refactor: remove
-		FAGX_InternalDelegateAccessor::GetOnPostStepForwardInternal(*Simulation)
-			.Remove(PostStepHandle);
-	}
-
-	PostStepHandle.Reset();
-	BoundSimulation.Reset();
 	bShutdownRequested = true;
 	TArray<FGuid> RequestIds;
 	SpawnRequests.GetKeys(RequestIds);
@@ -132,71 +118,11 @@ void UAGX_DistributedWorldSubsystem::ShutdownClient()
 			false, Request.Value.Entity.Get(), TEXT("The distributed client is shutting down."));
 	EntityErrors.Reset();
 	RemovedEntityIds.Reset();
-	DeferredControlSignals.Reset();
-	OriginalMotionControls.Reset();
 	bSimulationRunning = false;
 	Barrier.Shutdown();
 	EntityActors.Reset();
 	ActorSignalRerouters.Reset();
 	CachedSignalHandlers.Reset();
-	ReportedSendErrors.Reset();
-}
-
-void UAGX_DistributedWorldSubsystem::CollectAndSendEntityUpdates(double TimeStamp)
-{
-	check(IsInGameThread());
-	(void) TimeStamp;
-	if (bShutdownRequested || !Barrier.IsReady())
-		return;
-
-	TMap<uint64, TArray<FRigidBodyBarrier>> EntityBodies;
-	for (uint64 EntityId : Barrier.GetSimulatedEntities())
-	{
-		auto ReportError = [this, EntityId](const TCHAR* Reason)
-		{
-			if (!ReportedSendErrors.Contains(EntityId))
-			{
-				ReportedSendErrors.Add(EntityId);
-				UE_LOG(
-					LogAGX, Error, TEXT("AGX Distributed cannot send entity %llu: %s"), EntityId,
-					Reason);
-			}
-		};
-		const TWeakObjectPtr<AActor>* Entry = EntityActors.Find(EntityId);
-		AActor* Actor = Entry != nullptr ? Entry->Get() : nullptr;
-		if (!IsValid(Actor))
-		{
-			ReportError(TEXT("No live actor is registered for this entity."));
-			continue;
-		}
-
-		TArray<UAGX_RigidBodyComponent*> Bodies;
-		Actor->GetComponents<UAGX_RigidBodyComponent>(Bodies, true);
-		// Use the same body membership and ordering as CollectSpawnedEntityObjects.
-		Bodies.Sort([](const UAGX_RigidBodyComponent& Lhs, const UAGX_RigidBodyComponent& Rhs)
-					{ return Lhs.ImportName < Rhs.ImportName; });
-
-		TArray<FRigidBodyBarrier> Barriers;
-		Barriers.Reserve(Bodies.Num());
-		bool bComplete = true;
-		for (UAGX_RigidBodyComponent* Body : Bodies)
-		{
-			const FRigidBodyBarrier* Barrier = Body->GetNative();
-			if (Barrier == nullptr || !Barrier->HasNative())
-			{
-				ReportError(TEXT("The Blueprint rigid body has no AGX Dynamics representation."));
-				bComplete = false;
-				break;
-			}
-			Barriers.Add(*Barrier);
-		}
-		if (bComplete)
-		{
-			EntityBodies.Add(EntityId, MoveTemp(Barriers));
-			ReportedSendErrors.Remove(EntityId);
-		}
-	}
-	Barrier.SendEntityUpdates(EntityBodies);
 }
 
 void UAGX_DistributedWorldSubsystem::Tick(float DeltaTime)
@@ -215,26 +141,9 @@ void UAGX_DistributedWorldSubsystem::Tick(float DeltaTime)
 	Barrier.Poll(Events);
 	for (const FAGXDistributedEvent& Event : Events)
 	{
-		if (Event.Type == EAGXDistributedEventType::ControlSignal)
-		{
-			if (!RemovedEntityIds.Contains(Event.EntityId) && !Event.SignalName.IsEmpty())
-				DeferredControlSignals.FindOrAdd(Event.EntityId)
-					.Add(FName(*Event.SignalName), Event.SignalValue);
-		}
-		else
-			HandleEvent(Event);
+		HandleEvent(Event);
 		if (bShutdownRequested)
 			return;
-	}
-	for (auto It = DeferredControlSignals.CreateIterator(); It; ++It)
-	{
-		if (EntityActors.Contains(It.Key()))
-		{
-			ApplyControlSignals(It.Key(), It.Value());
-			It.RemoveCurrent();
-		}
-		else if (EntityErrors.Contains(It.Key()))
-			It.RemoveCurrent();
 	}
 	ProcessSpawnRequests();
 
@@ -440,30 +349,10 @@ void UAGX_DistributedWorldSubsystem::HandleEvent(const FAGXDistributedEvent& Eve
 			UE_LOG(LogAGX, Warning, TEXT("AGX Distributed join failed: %s"), *Event.Message);
 			NextStartAttemptTime = FPlatformTime::Seconds() + 5.0;
 			break;
-		case EAGXDistributedEventType::SimulationAuthorityChanged:
-			if (!RemovedEntityIds.Contains(Event.EntityId))
-				ApplySimulationAuthority(Event.EntityId);
-			break;
-		case EAGXDistributedEventType::StaleEntityState:
-			if (!Barrier.GetSimulatedEntities().Contains(Event.EntityId))
-				if (const auto* Entry = EntityActors.Find(Event.EntityId))
-					if (AActor* Actor = Entry->Get())
-					{
-						TArray<UAGX_RigidBodyComponent*> Bodies;
-						Actor->GetComponents<UAGX_RigidBodyComponent>(Bodies, true);
-						for (auto* Body : Bodies)
-						{
-							Body->SetVelocity(FVector::ZeroVector);
-							Body->SetAngularVelocity(FVector::ZeroVector);
-						}
-					}
-			break;
 		case EAGXDistributedEventType::RemoveEntity:
 		{
 			RemovedEntityIds.Add(Event.EntityId);
-			DeferredControlSignals.Remove(Event.EntityId);
 			EntityErrors.Remove(Event.EntityId);
-			ReportedSendErrors.Remove(Event.EntityId);
 			if (auto* Entry = EntityActors.Find(Event.EntityId))
 			{
 				ActorSignalRerouters.Remove(*Entry);
@@ -475,7 +364,6 @@ void UAGX_DistributedWorldSubsystem::HandleEvent(const FAGXDistributedEvent& Eve
 			for (auto& Pair : SpawnRequests)
 				if (Pair.Value.Result.EntityId == static_cast<int64>(Event.EntityId))
 					Pair.Value.Result.Entity = nullptr;
-			OriginalMotionControls.Remove(Event.EntityId);
 			break;
 		}
 		case EAGXDistributedEventType::ReleaseInterestResult:
@@ -540,8 +428,6 @@ void UAGX_DistributedWorldSubsystem::HandleEvent(const FAGXDistributedEvent& Eve
 			}
 			if (Event.Type == EAGXDistributedEventType::SimulationAuthorityResult)
 			{
-				if (Event.bAccepted)
-					ApplySimulationAuthority(Event.EntityId);
 				CompleteSimulationAuthority(Event);
 				OnSimulationAuthorityCompleted.Broadcast(
 					static_cast<int64>(Event.EntityId), Event.bRequestedValue, Event.bAccepted,
@@ -701,10 +587,8 @@ FAGXDistributedSpawnEntityResult UAGX_DistributedWorldSubsystem::CollectSpawnedE
 	Actor.GetComponents<UAGX_RigidBodyComponent>(Bodies, true);
 	Bodies.Sort([](const UAGX_RigidBodyComponent& A, const UAGX_RigidBodyComponent& B)
 				{ return A.ImportName < B.ImportName; });
-	TArray<EAGX_MotionControl> Original;
 	for (UAGX_RigidBodyComponent* Body : Bodies)
 	{
-		Original.Add(Body->GetMotionControl());
 		FRigidBodyBarrier* NativeBody = Body->GetOrCreateNative();
 		if (NativeBody == nullptr || !NativeBody->HasNative())
 		{
@@ -714,66 +598,59 @@ FAGXDistributedSpawnEntityResult UAGX_DistributedWorldSubsystem::CollectSpawnedE
 		}
 		Result.Bodies.Add(*NativeBody);
 	}
-	if (!OriginalMotionControls.Contains(EntityId))
-		OriginalMotionControls.Add(EntityId, MoveTemp(Original));
 	Result.bSucceeded = true;
 	return Result;
 }
 
-void UAGX_DistributedWorldSubsystem::ApplyControlSignals(
-	uint64 EntityId, const TMap<FName, FAGXDistributedSignalValue>& Signals)
+void UAGX_DistributedWorldSubsystem::ApplyControlSignal(
+	uint64 EntityId, FName SignalName, const FAGXDistributedSignalValue& SignalValue)
 {
 	check(IsInGameThread());
-	if (bShutdownRequested || RemovedEntityIds.Contains(EntityId) ||
-		!Barrier.GetSimulatedEntities().Contains(EntityId))
+	if (bShutdownRequested || RemovedEntityIds.Contains(EntityId) || SignalName.IsNone())
 		return;
 	const auto* Entry = EntityActors.Find(EntityId);
 	AActor* Actor = Entry != nullptr ? Entry->Get() : nullptr;
 	if (!IsValid(Actor))
 		return;
 
-	for (const auto& Signal : Signals)
+	const FOpenPLX_Input* Input = nullptr;
+	auto* Receiver = FindSignalHandler(EntityId, SignalName, Input);
+	if (Receiver == nullptr)
+		return;
+	const auto UnrealValue =
+		FDistributedApplicationBarrier::ConvertIncomingSignal(*Input, SignalValue);
+	if (!UnrealValue.IsSet())
 	{
-		const FOpenPLX_Input* Input = nullptr;
-		auto* Receiver = FindSignalHandler(EntityId, Signal.Key, Input);
-		if (Receiver == nullptr)
-			continue;
-		const auto UnrealValue =
-			FDistributedApplicationBarrier::ConvertIncomingSignal(*Input, Signal.Value);
-		if (!UnrealValue.IsSet())
-		{
-			UE_LOG(
-				LogAGX, Warning,
-				TEXT(
-					"AGX Distributed could not convert signal '%s' for entity %llu to Unreal "
-					"conventions."),
-				*Signal.Key.ToString(), EntityId);
-			continue;
-		}
-		const bool bApplied = std::visit(
-			[Receiver, Input](const auto& Value)
-			{
-				using T = std::decay_t<decltype(Value)>;
-				if constexpr (std::is_same_v<T, double>)
-					return Receiver->ApplyRealLocally(*Input, Value);
-				else if constexpr (std::is_same_v<T, int64>)
-					return Receiver->ApplyIntegerLocally(*Input, Value);
-				else if constexpr (std::is_same_v<T, bool>)
-					return Receiver->ApplyBooleanLocally(*Input, Value);
-				else if constexpr (std::is_same_v<T, FVector2D>)
-					return FOpenPLX_Utilities::IsRangeType(Input->Type)
-							   ? Receiver->ApplyRangeRealLocally(*Input, Value)
-							   : Receiver->ApplyVector2Locally(*Input, Value);
-				else
-					return Receiver->ApplyVectorLocally(*Input, Value);
-			},
-			*UnrealValue);
-		if (!bApplied)
-			UE_LOG(
-				LogAGX, Warning,
-				TEXT("AGX Distributed could not apply signal '%s' to entity %llu."),
-				*Signal.Key.ToString(), EntityId);
+		UE_LOG(
+			LogAGX, Warning,
+			TEXT(
+				"AGX Distributed could not convert signal '%s' for entity %llu to Unreal "
+				"conventions."),
+			*SignalName.ToString(), EntityId);
+		return;
 	}
+	const bool bApplied = std::visit(
+		[Receiver, Input](const auto& Value)
+		{
+			using T = std::decay_t<decltype(Value)>;
+			if constexpr (std::is_same_v<T, double>)
+				return Receiver->ApplyRealLocally(*Input, Value);
+			else if constexpr (std::is_same_v<T, int64>)
+				return Receiver->ApplyIntegerLocally(*Input, Value);
+			else if constexpr (std::is_same_v<T, bool>)
+				return Receiver->ApplyBooleanLocally(*Input, Value);
+			else if constexpr (std::is_same_v<T, FVector2D>)
+				return FOpenPLX_Utilities::IsRangeType(Input->Type)
+						   ? Receiver->ApplyRangeRealLocally(*Input, Value)
+						   : Receiver->ApplyVector2Locally(*Input, Value);
+			else
+				return Receiver->ApplyVectorLocally(*Input, Value);
+		},
+		*UnrealValue);
+	if (!bApplied)
+		UE_LOG(
+			LogAGX, Warning, TEXT("AGX Distributed could not apply signal '%s' to entity %llu."),
+			*SignalName.ToString(), EntityId);
 }
 
 UOpenPLX_SignalHandlerComponent* UAGX_DistributedWorldSubsystem::FindSignalHandler(
@@ -969,32 +846,6 @@ void UAGX_DistributedWorldSubsystem::ReleaseSpawn(FGuid Id)
 	{
 		Request->bReleaseRequested = true;
 		CompleteSpawn(Id, EAGX_DistributedSpawnState::Cancelled, TEXT("Spawn request cancelled."));
-	}
-}
-
-void UAGX_DistributedWorldSubsystem::ApplySimulationAuthority(uint64 Id)
-{
-	const auto* Entry = EntityActors.Find(Id);
-	AActor* Actor = Entry != nullptr ? Entry->Get() : nullptr;
-	const auto* Original = OriginalMotionControls.Find(Id);
-	if (Actor == nullptr || Original == nullptr)
-		return;
-	TArray<UAGX_RigidBodyComponent*> Bodies;
-	Actor->GetComponents<UAGX_RigidBodyComponent>(Bodies, true);
-	Bodies.Sort([](const UAGX_RigidBodyComponent& A, const UAGX_RigidBodyComponent& B)
-				{ return A.ImportName < B.ImportName; });
-	const bool bSimulating = Barrier.GetSimulatedEntities().Contains(Id);
-	for (int32 I = 0; I < Bodies.Num(); ++I)
-	{
-		const EAGX_MotionControl Target = bSimulating && Original->IsValidIndex(I)
-											  ? (*Original)[I]
-											  : EAGX_MotionControl::MC_KINEMATICS;
-		Bodies[I]->SetMotionControl(Target);
-		if (!bSimulating)
-		{
-			Bodies[I]->SetVelocity(FVector::ZeroVector);
-			Bodies[I]->SetAngularVelocity(FVector::ZeroVector);
-		}
 	}
 }
 

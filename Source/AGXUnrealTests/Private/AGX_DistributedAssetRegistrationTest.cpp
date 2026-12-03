@@ -40,14 +40,31 @@ bool FDistributedAssetRegistrationTest::RunTest(const FString& Parameters)
 					A.Initialize(SimulationA, TEXT("tcp/127.0.0.1:17594")) &&
 						B.Initialize(SimulationB, TEXT("tcp/127.0.0.1:17594"))))
 				return false;
-			A.StartAndLoad(5);
-			B.StartAndLoad(5);
+			TSet<FString> SpawnedA, SpawnedB, SpawnedLate;
+			auto BindSpawn = [](FDistributedApplicationBarrier& Barrier, TSet<FString>& Spawned)
+			{
+				Barrier.SetSpawnEntityCallback(
+					FAGXDistributedSpawnEntityCallback::CreateLambda(
+						[&Spawned](const FAGXDistributedEvent& Event)
+						{
+							Spawned.Add(Event.AssetPath);
+							FAGXDistributedSpawnEntityResult Result;
+							Result.bSucceeded = true;
+							return Result;
+						}));
+			};
+			BindSpawn(A, SpawnedA);
+			BindSpawn(B, SpawnedB);
+			A.StartAndLoad(FString(), 5);
+			B.StartAndLoad(FString(), 5);
 			TArray<FAGXDistributedEvent> EventsA, EventsB;
 			auto Wait = [&](TFunctionRef<bool()> Predicate)
 			{
 				const double Deadline = FPlatformTime::Seconds() + 8.0;
 				while (FPlatformTime::Seconds() < Deadline)
 				{
+					A.TriggerAllProcessing();
+					B.TriggerAllProcessing();
 					A.Poll(EventsA);
 					B.Poll(EventsB);
 					if (Predicate())
@@ -161,28 +178,22 @@ bool FDistributedAssetRegistrationTest::RunTest(const FString& Parameters)
 				Wait(
 					[&]
 					{
-						for (const auto* Events : {&EventsA, &EventsB})
-							if (!Events->ContainsByPredicate(
-									[](const auto& Event)
-									{
-										return Event.Type ==
-												   EAGXDistributedEventType::SpawnEntity &&
-											   Event.AssetPath == TEXT("Legacy.openplx");
-									}))
-								return false;
-						return true;
+						return SpawnedA.Contains(TEXT("Legacy.openplx")) &&
+							   SpawnedB.Contains(TEXT("Legacy.openplx"));
 					}));
 			FSimulationBarrier SimulationLate;
 			SimulationLate.AllocateNative();
 			FDistributedApplicationBarrier Late;
 			Late.Initialize(SimulationLate, TEXT("tcp/127.0.0.1:17594"));
-			Late.StartAndLoad(5);
+			BindSpawn(Late, SpawnedLate);
+			Late.StartAndLoad(FString(), 5);
 			TestTrue(
 				TEXT("Late join receives updated catalog"),
 				Wait(
 					[&]
 					{
 						TArray<FAGXDistributedEvent> Events;
+						Late.TriggerAllProcessing();
 						Late.Poll(Events);
 						return Late.IsReady() && Late.ResolveAsset(TEXT("Car.openplx"), Id) &&
 							   Id == 0 && Late.ResolveAsset(TEXT("Ground.openplx"), Id) && Id == 1;

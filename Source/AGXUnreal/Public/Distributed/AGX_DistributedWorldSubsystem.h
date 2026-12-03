@@ -3,7 +3,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "AGX_RigidBodyComponent.h"
 #include "Distributed/AGX_DistributedEnums.h"
 #include "Distributed/AGX_DistributedSpawnRequest.h"
 #include "Distributed/DistributedApplicationBarrier.h"
@@ -176,7 +175,6 @@ private:
 	void ProcessSpawnRequests();
 	void CompleteSpawn(
 		FGuid RequestId, EAGX_DistributedSpawnState State, const FString& Error = FString());
-	void ApplySimulationAuthority(uint64 EntityId);
 	void CompletePossession(const FAGXDistributedEvent& Event);
 	void CompleteSimulationAuthority(const FAGXDistributedEvent& Event);
 	TMap<FGuid, FPendingPossession> PossessionRequests;
@@ -185,14 +183,12 @@ private:
 	TSet<TWeakObjectPtr<UAGX_DistributedSpawnBubbleComponent>> SpawnBubbles;
 	TSet<uint64> RemovedEntityIds;
 	TMap<uint64, FString> EntityErrors;
-	TMap<uint64, TArray<EAGX_MotionControl>> OriginalMotionControls;
-	void CollectAndSendEntityUpdates(double TimeStamp);
 	void HandleEvent(const FAGXDistributedEvent& Event);
 	void HandleSimulationControlMessage(bool bStart);
 	FAGXDistributedSpawnEntityResult HandleSpawnEntityEvent(const FAGXDistributedEvent& Event);
 	FAGXDistributedSpawnEntityResult CollectSpawnedEntityObjects(uint64 EntityId, AActor& Actor);
-	void ApplyControlSignals(
-		uint64 EntityId, const TMap<FName, FAGXDistributedSignalValue>& Signals);
+	void ApplyControlSignal(
+		uint64 EntityId, FName SignalName, const FAGXDistributedSignalValue& SignalValue);
 	UOpenPLX_SignalHandlerComponent* FindSignalHandler(
 		uint64 EntityId, FName SignalName, const FOpenPLX_Input*& OutInput);
 	AActor* FindSignalHandlerEntity(const UOpenPLX_SignalHandlerComponent& Component) const;
@@ -200,16 +196,11 @@ private:
 
 	// Actors are owned by the world. Do not keep destroyed entities alive.
 	TMap<uint64, TWeakObjectPtr<AActor>> EntityActors;
-	/** Latest Real input values retained while their entity's Actor is waiting to spawn. */
-	TMap<uint64, TMap<FName, FAGXDistributedSignalValue>> DeferredControlSignals;
 
 	TMap<TWeakObjectPtr<AActor>, TArray<TWeakObjectPtr<UOpenPLX_SignalHandlerComponent>>>
 		CachedSignalHandlers;
 	TMap<TWeakObjectPtr<AActor>, std::shared_ptr<FOpenPLX_SignalRerouter>> ActorSignalRerouters;
 	FDelegateHandle SignalHandlerInitializingHandle;
-	TSet<uint64> ReportedSendErrors;
-	TWeakObjectPtr<UAGX_Simulation> BoundSimulation;
-	FDelegateHandle PostStepHandle;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAGX_DistributedScenarioAsset> Scenario;

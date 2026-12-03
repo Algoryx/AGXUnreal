@@ -21,23 +21,22 @@
 // Standard library includes.
 #include <algorithm>
 #include <chrono>
-#include <cstddef>
-#include <cstring>
 #include <future>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 // AGX Dynamics includes.
 #include <BeginAGXIncludes.h>
-#include <agx/AffineMatrix4x4.h>
-#include <agx/Quat.h>
-#include <agx/RigidBody.h>
 #include <agx/Vec2.h>
 #include <agx/Vec3.h>
-#include <agxDistributed/Client.h>
+#include <agxDistributed/AssetId.h>
+#include <agxDistributed/EntityId.h>
+#include <agxDistributed/Node.h>
+#include <agxDistributed/ScenarioInfo.h>
 #include <agxDistributed/SignalValue.h>
 #include <agxSDK/Simulation.h>
 #include <agxUtil/agxUtil.h>
@@ -75,10 +74,7 @@ namespace
 			Value);
 	}
 
-	// The legacy event path and the native application layer share the same body decoder.
-	bool DecodeBodyTransforms(
-		const std::vector<uint8_t>& Data, TArray<FTransform>& OutTransforms,
-		TArray<FVector>* OutVelocities = nullptr, TArray<FVector>* OutAngularVelocities = nullptr)
+	bool DecodeBodyTransforms(const std::vector<uint8_t>& Data, TArray<FTransform>& OutTransforms)
 	{
 		std::vector<AGX_DistributedBodyState::FBodyState> States;
 		if (!AGX_DistributedBodyState::Decode(Data, States))
@@ -90,349 +86,9 @@ namespace
 			if (Transform.ContainsNaN() || !Transform.GetRotation().IsNormalized())
 				return false;
 			OutTransforms.Add(Transform);
-			if (OutVelocities != nullptr)
-				OutVelocities->Add(ConvertDisplacement(State.Velocity));
-			if (OutAngularVelocities != nullptr)
-				OutAngularVelocities->Add(ConvertAngularVelocity(State.AngularVelocity));
 		}
 		return true;
 	}
-
-	// The legacy reference path uses the same native encoder as the new application layer.
-	bool EncodeBodyTransforms(
-		const TArray<FRigidBodyBarrier>& Bodies, std::vector<uint8_t>& OutData)
-	{
-		agx::RigidBodyRefVector NativeBodies;
-		for (const FRigidBodyBarrier& Body : Bodies)
-		{
-			if (!Body.HasNative())
-				return false;
-			NativeBodies.push_back(Body.GetNative()->Native);
-		}
-		return AGX_DistributedBodyState::Encode(NativeBodies, OutData);
-	}
-
-	class FUnrealApplicationLayer_Old final : public agxDistributed::Client
-	{
-	public:
-		FUnrealApplicationLayer_Old(
-			agxSDK::Simulation& Simulation, const agxDistributed::Node::Config& Config,
-			std::shared_ptr<FEventQueue> InEvents)
-			: Client(Config)
-			, Simulation(Simulation)
-			, Events(std::move(InEvents))
-		{
-		}
-
-		~FUnrealApplicationLayer_Old() override
-		{
-			closeSession();
-		}
-
-		// Unreal owns body creation, safe points and motion control. Use Client rather than
-		// AgxApplicationLayer, whose synchronizer requires native entity assemblies.
-		std::future<void> startAndLoad(std::string Identity, size_t Timeout)
-		{
-			AsyncRefPin Pin(this);
-			return std::async(
-				std::launch::async,
-				[this, Identity = std::move(Identity), Timeout, Pin = std::move(Pin)]() mutable
-				{
-					start(Timeout).get();
-					requestMembership(std::move(Identity)).get();
-					loadWorld();
-					registerControlCallback(
-						[this](std::string Key, std::string Action)
-						{
-							ON_SCOPE_EXIT
-							{
-								agxUtil::freeContainerMemory(Key);
-								agxUtil::freeContainerMemory(Action);
-							};
-
-							if (Key == "control/simulation")
-							{
-								if (Action == "START")
-									onSimulationControlMessage(true);
-								else if (Action == "STOP" || Action == "PAUSE")
-									onSimulationControlMessage(false);
-							}
-							else if (Key == "control/shutdown")
-								onShutdownControlMessage();
-						});
-					queryControlMessages();
-				});
-		}
-
-		void shutdownApplicationLayer()
-		{
-			closeSession();
-		}
-
-		void RegisterEntityBodies(uint64 Id, const TArray<FRigidBodyBarrier>& Bodies)
-		{
-			RegisteredBodies.Add(Id, Bodies);
-		}
-
-		void PollEvents(TArray<FAGXDistributedEvent>& OutEvents)
-		{
-			setLocalSimulationTime(Simulation.getTimeStamp());
-			checkForStaleEntityData();
-			TArray<FAGXDistributedEvent> Ready;
-			Events->Drain(Ready);
-			for (const FAGXDistributedEvent& Event : Ready)
-			{
-				if (Event.Type == EAGXDistributedEventType::SimulationAuthorityChanged &&
-					Event.bWasSimulating)
-					requestSerializedState(
-						agxDistributed::EntityId(Event.EntityId), Event.bAssigned);
-				if (Event.Type == EAGXDistributedEventType::SimulationAuthorityChanged &&
-					isPossessed(agxDistributed::EntityId(Event.EntityId)))
-					if (const auto* Signals = LocalSignals.Find(Event.EntityId))
-						for (const auto& Signal : *Signals)
-							routeSignal(
-								agxDistributed::EntityId(Event.EntityId),
-								TCHAR_TO_UTF8(*Signal.Key), Signal.Value);
-				if (Event.Type == EAGXDistributedEventType::RemoveEntity)
-				{
-					RegisteredBodies.Remove(Event.EntityId);
-					LocalSignals.Remove(Event.EntityId);
-				}
-			}
-			OutEvents.Append(MoveTemp(Ready));
-		}
-
-		void routeSignal(
-			agxDistributed::EntityId Id, const std::string& Name,
-			const agxDistributed::SignalValue& Value)
-		{
-			if (!isPossessed(Id))
-				return;
-			LocalSignals.FindOrAdd(Id.getId()).Add(UTF8_TO_TCHAR(Name.c_str()), Value);
-			if (isSimulated(Id))
-				applySignal(Id, Name, Value);
-			else
-			{
-				publishControlSignal(Id, Name, Value);
-			}
-		}
-
-		TArray<uint64> GetSimulatedEntities()
-		{
-			TArray<uint64> Result;
-			auto Entities = getSimulatedEntities();
-			for (agxDistributed::EntityId Id : Entities.m_entityIds)
-				Result.Add(Id.getId());
-			return Result;
-		}
-
-		void SendEntityUpdates(const TMap<uint64, TArray<FRigidBodyBarrier>>& EntityBodies)
-		{
-			setLocalSimulationTime(Simulation.getTimeStamp());
-			for (const auto& Entry : EntityBodies)
-			{
-				RegisterEntityBodies(Entry.Key, Entry.Value);
-				if (isSimulated(agxDistributed::EntityId(Entry.Key)))
-					requestSerializedState(agxDistributed::EntityId(Entry.Key), true);
-			}
-		}
-
-		void applySignal(
-			agxDistributed::EntityId EntityId, const std::string& Name,
-			const agxDistributed::SignalValue& Value)
-		{
-			// Network callbacks must not access UObjects. Local signals use the same delivery path.
-			FAGXDistributedEvent Event;
-			Event.Type = EAGXDistributedEventType::ControlSignal;
-			Event.EntityId = EntityId.getId();
-			Event.SignalName = UTF8_TO_TCHAR(Name.c_str());
-
-			// Keep OpenPLX conventions until the game thread resolves the receiving input type.
-			Event.SignalValue = std::visit(
-				[](const auto& Payload) -> FAGXDistributedSignalValue
-				{
-					using T = std::decay_t<decltype(Payload)>;
-					if constexpr (std::is_same_v<T, agx::Vec2>)
-						return FVector2D(Payload.x(), Payload.y());
-					else if constexpr (std::is_same_v<T, agx::Vec3>)
-						return FVector(Payload.x(), Payload.y(), Payload.z());
-					else if constexpr (std::is_same_v<T, int64_t>)
-						return static_cast<int64>(Payload);
-					else
-						return Payload;
-				},
-				Value);
-			Events->Push(MoveTemp(Event));
-		}
-
-	protected:
-		bool requestSerializedState(agxDistributed::EntityId Id, bool bAssigned) override
-		{
-			check(IsInGameThread());
-			const auto* Bodies = RegisteredBodies.Find(Id.getId());
-			if (Bodies == nullptr || !withEntity(Id, [](const agxDistributed::Entity&) {}))
-				return false;
-			try
-			{
-				// Finish encoding with Unreal's allocator before making the native-owned copy.
-				std::vector<uint8_t> EncodedData;
-				if (!EncodeBodyTransforms(*Bodies, EncodedData))
-					return false;
-
-				agxDistributed::EntityData Update;
-				ON_SCOPE_EXIT
-				{
-					// Release any native buffer not consumed by updateEntity, including on
-					// exceptions.
-					agxUtil::freeContainerMemory(Update.getAssetData());
-				};
-				Update.getTransform() = agx::AffineMatrix4x4();
-				Update.getFlags() = bAssigned ? agxDistributed::EntityData::ASSIGNED_ENTITY : 0;
-				// Move the AGX-allocated copy into Update; do not grow its buffer in Unreal.
-				Update.getAssetData() = agxUtil::copyContainerMemory(EncodedData);
-				return updateEntity(Id, std::move(Update));
-			}
-			catch (const std::exception& Error)
-			{
-				UE_LOG(
-					LogAGX, Error, TEXT("AGX Distributed failed to serialize entity %llu: %s"),
-					Id.getId(), UTF8_TO_TCHAR(Error.what()));
-				return false;
-			}
-		}
-
-		void onSpawnEntity(agxDistributed::EntityId Id) override
-		{
-			withEntity(
-				Id,
-				[this, Id](const agxDistributed::Entity& Entity)
-				{
-					instantiateAsset(
-						Id, Entity.getAssetId(), Entity.getEntityData().getTransform());
-				});
-			onEntityUpdate(Id);
-		}
-
-		void onEntityUpdate(agxDistributed::EntityId Id) override
-		{
-			processIncomingEntityUpdates({Id});
-		}
-
-		void onEntitySimulationAuthority(
-			agxDistributed::EntityId Id, AuthorityChangeType Change) override
-		{
-			FAGXDistributedEvent Event;
-			Event.Type = EAGXDistributedEventType::SimulationAuthorityChanged;
-			Event.EntityId = Id.getId();
-			Event.bWasSimulating = Change == AuthorityChangeType::LOST_TO_OTHER ||
-								   Change == AuthorityChangeType::LOST_TO_UNASSIGNED;
-			Event.bAssigned = Change != AuthorityChangeType::LOST_TO_UNASSIGNED &&
-							  Change != AuthorityChangeType::REMOTE_BECAME_UNASSIGNED;
-			Events->Push(MoveTemp(Event));
-		}
-
-		void onStaleEntityData(agxDistributed::EntityId Id) override
-		{
-			FAGXDistributedEvent Event;
-			Event.Type = EAGXDistributedEventType::StaleEntityState;
-			Event.EntityId = Id.getId();
-			Events->Push(MoveTemp(Event));
-		}
-
-		void onEntityControlSignal(
-			agxDistributed::EntityId Id, const std::string& Name,
-			const agxDistributed::SignalValue& Value) override
-		{
-			applySignal(Id, Name, Value);
-		}
-		void onRemoveEntity(agxDistributed::EntityId Id) override
-		{
-			FAGXDistributedEvent Event;
-			Event.Type = EAGXDistributedEventType::RemoveEntity;
-			Event.EntityId = Id.getId();
-			Events->Push(MoveTemp(Event));
-		}
-		void instantiateAsset(
-			agxDistributed::EntityId EntityId, agxDistributed::AssetId AssetId,
-			agx::AffineMatrix4x4 AssetTransform)
-		{
-			FAGXDistributedEvent Event;
-			Event.Type = EAGXDistributedEventType::SpawnEntity;
-			Event.EntityId = EntityId.getId();
-			Event.AssetId = AssetId.getId();
-			std::string NativePath = getScenarioInfo().getAssetPath(AssetId);
-			ON_SCOPE_EXIT
-			{
-				agxUtil::freeContainerMemory(NativePath);
-			};
-			Event.AssetPath = Convert(NativePath);
-			Event.Transform = Convert(AssetTransform);
-			// Spawn events precede the initial update event in the same queue. Actor creation
-			// and native body registration happen when the world subsystem drains it.
-
-			UE_LOG(
-				LogAGX, Warning,
-				TEXT("Unreal Application Layer instantiating asset %s for entity %llu"),
-				*Event.AssetPath, static_cast<unsigned long long>(Event.EntityId));
-
-			Events->Push(MoveTemp(Event));
-		}
-
-		void processIncomingEntityUpdates(std::vector<agxDistributed::EntityId>&& UpdatedEntities)
-		{
-			for (const agxDistributed::EntityId Id : UpdatedEntities)
-			{
-				std::vector<uint8_t> AssetData;
-				uint32 Flags = 0;
-				const bool Found = withEntity(
-					Id,
-					[&AssetData, &Flags](const agxDistributed::Entity& Entity)
-					{
-						AssetData = Entity.getEntityData().getAssetData();
-						Flags = Entity.getEntityData().getFlags();
-					});
-				// Spawn requests may carry no body state yet. Leave the spawn transform intact.
-				if (!Found || AssetData.empty())
-					continue;
-
-				FAGXDistributedEvent Event;
-				Event.Type = EAGXDistributedEventType::EntityUpdate;
-				Event.EntityId = Id.getId();
-				Event.bAssigned = (Flags & agxDistributed::EntityData::ASSIGNED_ENTITY) != 0;
-				if (!DecodeBodyTransforms(
-						AssetData, Event.BodyTransforms, &Event.BodyVelocities,
-						&Event.BodyAngularVelocities))
-				{
-					Event.BodyTransforms.Reset();
-					Event.Message = TEXT("Invalid AssemblySerializer body transform payload.");
-				}
-				// Called from middleware callbacks: never touch UObjects here.
-				Events->Push(MoveTemp(Event));
-			}
-		}
-
-		void onSimulationControlMessage(bool bStart)
-		{
-			setNodeStatus(bStart ? "SIMULATING" : "PAUSED");
-			FAGXDistributedEvent Event;
-			Event.Type = bStart ? EAGXDistributedEventType::SimulationStart
-								: EAGXDistributedEventType::SimulationPause;
-			Events->Push(MoveTemp(Event));
-		}
-
-		void onShutdownControlMessage()
-		{
-			FAGXDistributedEvent Event;
-			Event.Type = EAGXDistributedEventType::ShutdownRequested;
-			Events->Push(MoveTemp(Event));
-		}
-
-	private:
-		agxSDK::Simulation& Simulation;
-		TMap<uint64, TArray<FRigidBodyBarrier>> RegisteredBodies;
-		TMap<uint64, TMap<FString, agxDistributed::SignalValue>> LocalSignals;
-		std::shared_ptr<FEventQueue> Events;
-	};
 
 	bool FutureReady(std::future_status Status)
 	{
@@ -486,7 +142,7 @@ struct FDistributedApplicationBarrier::FImpl
 		const FString& Path, EAGX_DistributedAssetType Type)
 	{
 		const auto NativeType = Convert(Type);
-		const auto& Scenario = NativeOld->getScenarioInfo();
+		const auto& Scenario = Native->getScenarioInfo();
 		if (const auto Id = Scenario.findAssetId(TCHAR_TO_UTF8(*Path)))
 		{
 			if (Scenario.getAssetType(*Id) != NativeType)
@@ -505,7 +161,7 @@ struct FDistributedApplicationBarrier::FImpl
 		{
 			agxUtil::freeContainerMemory(NativePath);
 		};
-		auto Future = NativeOld->registerAsset(std::move(NativePath), NativeType).share();
+		auto Future = Native->registerAsset(std::move(NativePath), NativeType).share();
 		RegisteringAssets.push_back({Path, Type, Future});
 		return Future;
 	}
@@ -518,7 +174,6 @@ struct FDistributedApplicationBarrier::FImpl
 		FGuid RequestId;
 	};
 
-	agx::ref_ptr<FUnrealApplicationLayer_Old> NativeOld;
 	agx::ref_ptr<FUnrealApplicationLayer> Native;
 	std::shared_ptr<FEventQueue> Events {std::make_shared<FEventQueue>()};
 	std::future<void> StartFuture;
@@ -550,7 +205,7 @@ FDistributedApplicationBarrier::~FDistributedApplicationBarrier()
 bool FDistributedApplicationBarrier::Initialize(
 	FSimulationBarrier& Simulation, const FString& ZenohEndpoint)
 {
-	if (!Simulation.HasNative() || Impl->NativeOld != nullptr)
+	if (!Simulation.HasNative() || Impl->Native != nullptr)
 		return false;
 
 	try
@@ -564,8 +219,6 @@ bool FDistributedApplicationBarrier::Initialize(
 			Config.addSetting(std::string("scouting/multicast/enabled"), std::string("false"));
 		}
 
-		Impl->NativeOld =
-			new FUnrealApplicationLayer_Old(*Simulation.GetNative()->Native, Config, Impl->Events);
 		Impl->Native =
 			new FUnrealApplicationLayer(*Simulation.GetNative()->Native, Config, Impl->Events);
 		return true;
@@ -593,6 +246,14 @@ void FDistributedApplicationBarrier::SetSimulationControlCallback(
 	check(IsInGameThread());
 	if (Impl->Native != nullptr)
 		Impl->Native->SetSimulationControlCallback(MoveTemp(Callback));
+}
+
+void FDistributedApplicationBarrier::SetApplySignalCallback(
+	FAGXDistributedApplySignalCallback Callback)
+{
+	check(IsInGameThread());
+	if (Impl->Native != nullptr)
+		Impl->Native->SetApplySignalCallback(MoveTemp(Callback));
 }
 
 void FDistributedApplicationBarrier::StartAndLoad(const FString& NodeIdentity, int32 StartTimeout)
@@ -705,7 +366,7 @@ void FDistributedApplicationBarrier::Poll(TArray<FAGXDistributedEvent>& OutEvent
 			};
 			Impl->Spawns.push_back(
 				{It->Path, FGuid(),
-				 Impl->NativeOld->requestEntitySpawn(
+				 Impl->Native->requestEntitySpawn(
 					 std::move(NativePath), Convert(It->Transform), "", It->bPossess)});
 		}
 		catch (const std::exception& Error)
@@ -802,10 +463,7 @@ void FDistributedApplicationBarrier::Poll(TArray<FAGXDistributedEvent>& OutEvent
 	}
 	PollAssignments(Impl->Possessions, EAGXDistributedEventType::PossessionResult);
 	PollAssignments(Impl->Authorities, EAGXDistributedEventType::SimulationAuthorityResult);
-	if (Impl->bReady && Impl->NativeOld != nullptr)
-		Impl->NativeOld->PollEvents(OutEvents);
-	else
-		Impl->Events->Drain(OutEvents);
+	Impl->Events->Drain(OutEvents);
 }
 
 bool FDistributedApplicationBarrier::IsReady() const
@@ -815,8 +473,8 @@ bool FDistributedApplicationBarrier::IsReady() const
 
 FString FDistributedApplicationBarrier::GetNodeId() const
 {
-	if (Impl->NativeOld != nullptr)
-		return FString(UTF8_TO_TCHAR(Impl->NativeOld->getNodeId().getId().c_str()));
+	if (Impl->Native != nullptr)
+		return FString(UTF8_TO_TCHAR(Impl->Native->getNodeId().getId().c_str()));
 	return {};
 }
 
@@ -824,7 +482,7 @@ bool FDistributedApplicationBarrier::ResolveAsset(const FString& Path, uint64& O
 {
 	if (!IsReady())
 		return false;
-	auto Id = Impl->NativeOld->getScenarioInfo().findAssetId(TCHAR_TO_UTF8(*Path));
+	auto Id = Impl->Native->getScenarioInfo().findAssetId(TCHAR_TO_UTF8(*Path));
 	if (!Id.has_value())
 		return false;
 	OutId = Id->getId();
@@ -857,7 +515,7 @@ FString FDistributedApplicationBarrier::GetScenarioId() const
 {
 	if (!IsReady())
 		return {};
-	std::string NativeId = Impl->NativeOld->getScenarioInfo().getScenarioId();
+	std::string NativeId = Impl->Native->getScenarioInfo().getScenarioId();
 	ON_SCOPE_EXIT
 	{
 		agxUtil::freeContainerMemory(NativeId);
@@ -886,7 +544,7 @@ bool FDistributedApplicationBarrier::EnsureEntity(
 		};
 		Impl->Spawns.push_back(
 			{FString(), RequestId,
-			 Impl->NativeOld->ensureEntity(
+			 Impl->Native->ensureEntity(
 				 agxDistributed::AssetId(AssetId), Convert(Transform), std::move(ObjectKeyAGX),
 				 std::move(InterestIdAGX))});
 		return true;
@@ -917,7 +575,7 @@ bool FDistributedApplicationBarrier::ReleaseInterest(
 			agxUtil::freeContainerMemory(InterestIdAGX);
 		};
 		Impl->Releases.push_back(
-			{RequestId, Impl->NativeOld->releaseEntityInterest(
+			{RequestId, Impl->Native->releaseEntityInterest(
 							std::move(ObjectKeyAGX), std::move(InterestIdAGX))});
 		return true;
 	}
@@ -938,7 +596,7 @@ bool FDistributedApplicationBarrier::RequestSpawn(
 		// The legacy string API has no category argument. Preserve a known category;
 		// previously unknown assets use the native registration default, Possessable.
 		auto Type = EAGX_DistributedAssetType::Possessable;
-		const auto& Scenario = Impl->NativeOld->getScenarioInfo();
+		const auto& Scenario = Impl->Native->getScenarioInfo();
 		if (const auto Id = Scenario.findAssetId(TCHAR_TO_UTF8(*AssetPath)))
 			Type = Convert(Scenario.getAssetType(*Id));
 		Impl->LegacySpawns.push_back(
@@ -969,8 +627,7 @@ bool FDistributedApplicationBarrier::RequestPossession(
 	{
 		Impl->Possessions.push_back(
 			{EntityId, bPossess,
-			 Impl->NativeOld->agxDistributed::Client::requestPossession(
-				 agxDistributed::EntityId(EntityId), bPossess),
+			 Impl->Native->requestPossession(agxDistributed::EntityId(EntityId), bPossess),
 			 RequestId});
 		return true;
 	}
@@ -986,8 +643,8 @@ bool FDistributedApplicationBarrier::RequestPossession(
 bool FDistributedApplicationBarrier::IsPossessed(uint64 EntityId) const
 {
 	check(IsInGameThread());
-	return IsReady() && Impl->NativeOld != nullptr && EntityId != MAX_uint64 &&
-		   Impl->NativeOld->isPossessed(agxDistributed::EntityId(EntityId));
+	return IsReady() && Impl->Native != nullptr && EntityId != MAX_uint64 &&
+		   Impl->Native->isPossessed(agxDistributed::EntityId(EntityId));
 }
 
 bool FDistributedApplicationBarrier::RequestSimulationAuthority(
@@ -1004,7 +661,7 @@ bool FDistributedApplicationBarrier::RequestSimulationAuthority(
 	{
 		Impl->Authorities.push_back(
 			{EntityId, bSimulate,
-			 Impl->NativeOld->agxDistributed::Client::requestSimulationAuthority(
+			 Impl->Native->requestSimulationAuthority(
 				 agxDistributed::EntityId(EntityId), bSimulate),
 			 RequestId});
 		return true;
@@ -1029,8 +686,10 @@ bool FDistributedApplicationBarrier::RouteSignal(
 		const auto NativeValue = ConvertControlInputToNative(Input, Value);
 		if (!NativeValue.IsSet())
 			return false;
-		Impl->NativeOld->routeSignal(
-			agxDistributed::EntityId(EntityId), std::string(TCHAR_TO_UTF8(*Input.Name.ToString())),
+		const std::string Name(TCHAR_TO_UTF8(*Input.Name.ToString()));
+		std::visit(
+			[this, EntityId, &Name](const auto& Payload)
+			{ Impl->Native->routeSignal(agxDistributed::EntityId(EntityId), Name, Payload); },
 			*NativeValue);
 		return true;
 	}
@@ -1076,25 +735,9 @@ TOptional<FAGXDistributedSignalValue> FDistributedApplicationBarrier::ConvertInc
 TArray<uint64> FDistributedApplicationBarrier::GetSimulatedEntities() const
 {
 	check(IsInGameThread());
-	if (!IsReady() || Impl->NativeOld == nullptr)
+	if (!IsReady() || Impl->Native == nullptr)
 		return {};
-	return Impl->NativeOld->GetSimulatedEntities();
-}
-
-void FDistributedApplicationBarrier::RegisterEntityBodies(
-	uint64 EntityId, const TArray<FRigidBodyBarrier>& Bodies)
-{
-	check(IsInGameThread());
-	if (IsReady() && Impl->NativeOld != nullptr)
-		Impl->NativeOld->RegisterEntityBodies(EntityId, Bodies);
-}
-
-void FDistributedApplicationBarrier::SendEntityUpdates(
-	const TMap<uint64, TArray<FRigidBodyBarrier>>& EntityBodies)
-{
-	check(IsInGameThread());
-	if (IsReady() && Impl->NativeOld != nullptr)
-		Impl->NativeOld->SendEntityUpdates(EntityBodies);
+	return Impl->Native->GetSimulatedEntities();
 }
 
 void FDistributedApplicationBarrier::Shutdown()
@@ -1103,6 +746,7 @@ void FDistributedApplicationBarrier::Shutdown()
 	{
 		Impl->Native->SetSpawnEntityCallback(FAGXDistributedSpawnEntityCallback());
 		Impl->Native->SetSimulationControlCallback(FAGXDistributedSimulationControlCallback());
+		Impl->Native->SetApplySignalCallback(FAGXDistributedApplySignalCallback());
 		Impl->Native->shutdownApplicationLayer();
 		Impl->Native = nullptr;
 	}
@@ -1121,7 +765,7 @@ bool FDistributedApplicationBarrier::FindWorldObject(
 {
 	if (!IsReady())
 		return false;
-	const auto Id = Impl->NativeOld->findWorldObject(TCHAR_TO_UTF8(*ObjectKey));
+	const auto Id = Impl->Native->findWorldObject(TCHAR_TO_UTF8(*ObjectKey));
 	if (!Id.has_value())
 		return false;
 	OutEntityId = Id->getId();
@@ -1165,319 +809,286 @@ bool FTestUtilities::WithDistributedTestManager(
 
 bool FTestUtilities::TestDistributedEntityState(FString& OutError)
 {
-	try
-	{
-		FSimulationBarrier SimulationA, SimulationB;
-		SimulationA.AllocateNative();
-		SimulationB.AllocateNative();
-		agxDistributed::Node::Config Config;
-		Config.addSetting("mode", "\"peer\"");
-		Config.addSetting("listen/endpoints", "[\"tcp/127.0.0.1:17591\"]");
-		Config.addSetting("scouting/multicast/enabled", "false");
-		agxDistributed::ScenarioInfo Scenario;
-		Scenario.addAssetPath("Car.openplx");
-		agx::ref_ptr<agxDistributed::WorldManager> Manager =
-			new agxDistributed::WorldManager(Scenario, Config);
-		Manager->start();
-		FDistributedApplicationBarrier A, B;
-		if (!A.Initialize(SimulationA, TEXT("tcp/127.0.0.1:17591")) ||
-			!B.Initialize(SimulationB, TEXT("tcp/127.0.0.1:17591")))
-			throw std::runtime_error("State test initialization failed");
-		A.StartAndLoad(5);
-		B.StartAndLoad(5);
-		TArray<FAGXDistributedEvent> EventsA, EventsB;
-		auto WaitFor = [&](auto Predicate)
+	return WithDistributedTestManager(
+		17591,
+		[&]
 		{
-			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
-			while (std::chrono::steady_clock::now() < Deadline)
+			auto Require = [](bool Condition, const char* Message)
 			{
-				A.Poll(EventsA);
-				B.Poll(EventsB);
-				if (Predicate())
-					return;
-				FPlatformProcess::Sleep(0.005f);
-			}
-			throw std::runtime_error("Timed out waiting for distributed entity state/authority");
-		};
-		auto Require = [](bool Condition, const char* Message)
-		{
-			if (!Condition)
-				throw std::runtime_error(Message);
-		};
-		WaitFor([&] { return A.IsReady() && B.IsReady(); });
-		const FGuid Request = FGuid::NewGuid();
-		Require(
-			A.EnsureEntity(Request, 0, FTransform::Identity, TEXT("state-test")),
-			"Ensure submission failed");
-		uint64 Id = MAX_uint64;
-		WaitFor(
-			[&]
+				if (!Condition)
+					throw std::runtime_error(Message);
+			};
+			FSimulationBarrier SimulationA, SimulationB;
+			SimulationA.AllocateNative();
+			SimulationB.AllocateNative();
+			SimulationA.SetUniformGravity(FVector::ZeroVector);
+			SimulationB.SetUniformGravity(FVector::ZeroVector);
+			FRigidBodyBarrier BodyA, BodyB;
+			BodyA.AllocateNative();
+			BodyB.AllocateNative();
+			Require(SimulationA.Add(BodyA) && SimulationB.Add(BodyB), "Could not add test bodies");
+			FDistributedApplicationBarrier A, B;
+			Require(
+				A.Initialize(SimulationA, TEXT("tcp/127.0.0.1:17591")) &&
+					B.Initialize(SimulationB, TEXT("tcp/127.0.0.1:17591")),
+				"State test initialization failed");
+			TSet<uint64> SpawnedA, SpawnedB;
+			auto BindSpawn = [&](FDistributedApplicationBarrier& Barrier, FRigidBodyBarrier& Body,
+								 TSet<uint64>& Spawned)
 			{
-				for (const auto& Event : EventsA)
-					if (Event.Type == EAGXDistributedEventType::SpawnRequestResult &&
-						Event.RequestId == Request && Event.bAccepted)
-						Id = Event.EntityId;
-				return Id != MAX_uint64 &&
-					   EventsB.ContainsByPredicate(
-						   [&](const auto& Event)
-						   {
-							   return Event.Type == EAGXDistributedEventType::SpawnEntity &&
-									  Event.EntityId == Id;
-						   });
-			});
-		FRigidBodyBarrier BodyA, BodyB;
-		BodyA.AllocateNative();
-		BodyB.AllocateNative();
-		BodyA.SetPosition(FVector(100, -200, 300));
-		BodyA.SetVelocity(FVector(400, -500, 600));
-		BodyA.SetAngularVelocity(FVector(10, -20, 30));
-		// Independent wire assertion: AGX velocity (4, 5, 6) m/s as big-endian floats.
-		std::vector<uint8_t> Wire;
-		Require(
-			EncodeBodyTransforms({BodyA}, Wire) && Wire.size() == 70 && Wire[7] == 1,
-			"Encoded body layout differs");
-		const uint8_t ExpectedPosition[] = {0x3f, 0xf0, 0, 0, 0, 0, 0, 0, // 1
-											0x40, 0x00, 0, 0, 0, 0, 0, 0, // 2
-											0x40, 0x08, 0, 0, 0, 0, 0, 0}; // 3
-		Require(
-			std::memcmp(Wire.data() + 8, ExpectedPosition, sizeof(ExpectedPosition)) == 0,
-			"Encoded reference position differs from AssemblySerializer");
-		const uint8_t ExpectedPose[] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x7f, 0xff};
-		Require(
-			std::memcmp(Wire.data() + 32, ExpectedPose, sizeof(ExpectedPose)) == 0,
-			"Encoded position deltas or quaternion differ from AssemblySerializer");
-		const uint8_t ExpectedVelocity[] = {0x40, 0x80, 0, 0, 0x40, 0xa0, 0, 0, 0x40, 0xc0, 0, 0};
-		Require(
-			std::memcmp(Wire.data() + 46, ExpectedVelocity, sizeof(ExpectedVelocity)) == 0,
-			"Encoded velocity byte order differs from AssemblySerializer");
-		BodyB.SetPosition(FVector(0, -250, 300));
-		Require(
-			EncodeBodyTransforms({BodyA, BodyB}, Wire) && Wire.size() == 108,
-			"Encoded two-body layout differs");
-		const uint8_t ExpectedDelta[] = {0xfc, 0x18, 0x01, 0xf4, 0, 0};
-		Require(
-			std::memcmp(Wire.data() + 70, ExpectedDelta, sizeof(ExpectedDelta)) == 0,
-			"Encoded signed millimetre deltas differ from AssemblySerializer");
-		BodyB.SetPosition(FVector(6400, -200, 300));
-		Require(
-			EncodeBodyTransforms({BodyA, BodyB}, Wire) && Wire.size() == 132,
-			"Encoded escaped position layout differs");
-		const uint8_t ExpectedEscape[] = {0x80, 0, 0x80, 0, 0x80, 0, 0x40, 0x50, 0, 0, 0, 0, 0, 0};
-		Require(
-			std::memcmp(Wire.data() + 70, ExpectedEscape, sizeof(ExpectedEscape)) == 0,
-			"Encoded absolute position differs from AssemblySerializer");
-		A.RegisterEntityBodies(Id, {BodyA});
-		B.RegisterEntityBodies(Id, {BodyB});
-		Require(A.RequestSimulationAuthority(Id, true), "Authority submission failed");
-		WaitFor([&] { return A.GetSimulatedEntities().Contains(Id); });
-		WaitFor(
-			[&]
+				Barrier.SetSpawnEntityCallback(
+					FAGXDistributedSpawnEntityCallback::CreateLambda(
+						[&Body, &Spawned, &Require](const FAGXDistributedEvent& Event)
+						{
+							Require(IsInGameThread(), "Spawn callback ran off the game thread");
+							Spawned.Add(Event.EntityId);
+							FAGXDistributedSpawnEntityResult Result;
+							Result.bSucceeded = true;
+							Result.Bodies.Add(Body);
+							return Result;
+						}));
+			};
+			BindSpawn(A, BodyA, SpawnedA);
+			BindSpawn(B, BodyB, SpawnedB);
+			A.StartAndLoad(FString(), 5);
+			B.StartAndLoad(FString(), 5);
+			TArray<FAGXDistributedEvent> EventsA, EventsB;
+			auto WaitFor = [&](auto Predicate)
 			{
-				return EventsB.ContainsByPredicate(
-					[&](const auto& Event)
-					{
-						return Event.Type == EAGXDistributedEventType::SimulationAuthorityChanged &&
-							   Event.EntityId == Id;
-					});
-			});
-		EventsA.Reset();
-		EventsB.Reset();
-		// Input possession on B must be independent of simulation authority on A.
-		const FGuid PossessionRequestId = FGuid::NewGuid();
-		Require(B.RequestPossession(Id, true, PossessionRequestId), "Possession submission failed");
-		Require(!B.RequestPossession(Id, true), "Overlapping possession request was accepted");
-		auto HasPossessionResult =
-			[&](const TArray<FAGXDistributedEvent>& Events, bool bPossess, bool bAccepted)
-		{
-			return Events.ContainsByPredicate(
-				[&](const auto& Event)
+				const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+				while (std::chrono::steady_clock::now() < Deadline)
 				{
-					return Event.Type == EAGXDistributedEventType::PossessionResult &&
-						   Event.EntityId == Id && Event.bRequestedValue == bPossess &&
-						   Event.bAccepted == bAccepted;
-				});
-		};
-		WaitFor([&] { return HasPossessionResult(EventsB, true, true) && B.IsPossessed(Id); });
-		Require(
-			EventsB.ContainsByPredicate(
-				[&](const auto& Event)
-				{
-					return Event.Type == EAGXDistributedEventType::PossessionResult &&
-						   Event.RequestId == PossessionRequestId && Event.bAccepted;
-				}),
-			"Possession completion lost its request ID");
-		Require(A.RequestPossession(Id, true), "Competing possession submission failed");
-		WaitFor([&] { return HasPossessionResult(EventsA, true, false); });
-		Require(
-			!A.IsPossessed(Id) && !A.RequestPossession(Id, false),
-			"Non-possessor could release another node's control");
-		Require(
-			A.GetSimulatedEntities().Contains(Id) && !B.GetSimulatedEntities().Contains(Id),
-			"Possession changed simulation authority");
-		Require(B.RequestPossession(Id, false), "Possession release submission failed");
-		WaitFor([&] { return HasPossessionResult(EventsB, false, true) && !B.IsPossessed(Id); });
-		EventsA.Reset();
-		EventsB.Reset();
-		A.SendEntityUpdates({{Id, {BodyA}}});
-		FAGXDistributedEvent State;
-		auto FindState = [&](bool bAssigned)
-		{
-			for (const auto& Event : EventsB)
-				if (Event.Type == EAGXDistributedEventType::EntityUpdate && Event.EntityId == Id &&
-					Event.bAssigned == bAssigned)
-				{
-					State = Event;
-					return true;
+					A.TriggerAllProcessing();
+					B.TriggerAllProcessing();
+					A.Poll(EventsA);
+					B.Poll(EventsB);
+					if (Predicate())
+						return;
+					FPlatformProcess::Sleep(0.005f);
 				}
-			return false;
-		};
-		WaitFor([&] { return FindState(true); });
-		Require(
-			State.Message.IsEmpty() && State.BodyTransforms.Num() == 1 &&
-				State.BodyVelocities.Num() == 1 && State.BodyAngularVelocities.Num() == 1,
-			"Invalid body state payload");
-		Require(
-			State.BodyTransforms[0].GetTranslation().Equals(FVector(100, -200, 300)),
-			"Body transform conversion differs");
-		Require(
-			State.BodyVelocities[0].Equals(FVector(400, -500, 600), 0.001),
-			"Linear velocity conversion differs");
-		Require(
-			State.BodyAngularVelocities[0].Equals(FVector(10, -20, 30), 0.001),
-			"Angular velocity conversion differs");
-		EventsB.Reset();
-		Require(A.RequestSimulationAuthority(Id, false), "Release submission failed");
-		WaitFor([&] { return !A.GetSimulatedEntities().Contains(Id) && FindState(false); });
-		EventsA.Reset();
-		Require(B.RequestSimulationAuthority(Id, true), "Transfer acquisition failed");
-		WaitFor(
-			[&]
-			{
-				return B.GetSimulatedEntities().Contains(Id) &&
-					   EventsA.ContainsByPredicate(
-						   [&](const auto& Event)
-						   {
-							   return Event.Type ==
-										  EAGXDistributedEventType::SimulationAuthorityChanged &&
-									  Event.EntityId == Id;
-						   });
-			});
-		// No updates arrive from B: simulation time advancing beyond the native timeout must stop
-		// prediction.
-		SimulationA.GetNative()->Native->setTimeStamp(10);
-		WaitFor(
-			[&]
-			{
-				return EventsA.ContainsByPredicate(
-					[&](const auto& Event)
-					{
-						return Event.Type == EAGXDistributedEventType::StaleEntityState &&
-							   Event.EntityId == Id;
-					});
-			});
-		Require(A.ReleaseInterest(Request, TEXT("state-test")), "Removal submission failed");
-		WaitFor(
-			[&]
-			{
-				return EventsB.ContainsByPredicate(
-					[&](const auto& Event)
-					{
-						return Event.Type == EAGXDistributedEventType::RemoveEntity &&
-							   Event.EntityId == Id;
-					});
-			});
-		A.Shutdown();
-		B.Shutdown();
-		return true;
-	}
-	catch (const std::exception& Error)
-	{
-		OutError = UTF8_TO_TCHAR(Error.what());
-		return false;
-	}
+				throw std::runtime_error(
+					"Timed out waiting for distributed entity state/authority");
+			};
+			WaitFor([&] { return A.IsReady() && B.IsReady(); });
+			const FGuid Request = FGuid::NewGuid();
+			Require(
+				A.EnsureEntity(Request, 0, FTransform::Identity, TEXT("state-test")),
+				"Ensure submission failed");
+			uint64 Id = MAX_uint64;
+			WaitFor(
+				[&]
+				{
+					for (const auto& Event : EventsA)
+						if (Event.Type == EAGXDistributedEventType::SpawnRequestResult &&
+							Event.RequestId == Request && Event.bAccepted)
+							Id = Event.EntityId;
+					return Id != MAX_uint64 && SpawnedA.Contains(Id) && SpawnedB.Contains(Id);
+				});
+			Require(A.RequestSimulationAuthority(Id, true), "Authority submission failed");
+			WaitFor(
+				[&]
+				{
+					return A.GetSimulatedEntities().Contains(Id) &&
+						   BodyA.GetMotionControl() == EAGX_MotionControl::MC_DYNAMICS &&
+						   BodyB.GetMotionControl() == EAGX_MotionControl::MC_KINEMATICS;
+				});
+			const FGuid PossessionRequest = FGuid::NewGuid();
+			Require(
+				B.RequestPossession(Id, true, PossessionRequest), "Possession submission failed");
+			Require(!B.RequestPossession(Id, true), "Overlapping possession request was accepted");
+			WaitFor(
+				[&]
+				{
+					return B.IsPossessed(Id) &&
+						   EventsB.ContainsByPredicate(
+							   [&](const auto& Event)
+							   {
+								   return Event.Type ==
+											  EAGXDistributedEventType::PossessionResult &&
+										  Event.RequestId == PossessionRequest && Event.bAccepted;
+							   });
+				});
+			Require(
+				A.GetSimulatedEntities().Contains(Id) && !B.GetSimulatedEntities().Contains(Id),
+				"Possession changed simulation authority");
+			Require(A.RequestPossession(Id, true), "Competing possession submission failed");
+			WaitFor(
+				[&]
+				{
+					return EventsA.ContainsByPredicate(
+						[&](const auto& Event)
+						{
+							return Event.Type == EAGXDistributedEventType::PossessionResult &&
+								   Event.EntityId == Id && !Event.bAccepted;
+						});
+				});
+			Require(
+				!A.IsPossessed(Id) && !A.RequestPossession(Id, false),
+				"Non-possessor could release another node's control");
+			Require(B.RequestPossession(Id, false), "Possession release submission failed");
+			WaitFor([&] { return !B.IsPossessed(Id); });
+
+			BodyA.SetPosition(FVector(100, -200, 300));
+			BodyA.SetVelocity(FVector(400, -500, 600));
+			BodyA.SetAngularVelocity(FVector(10, -20, 30));
+			A.SetEnableSimulationSyncronizer(true);
+			SimulationA.Step();
+			A.SetEnableSimulationSyncronizer(false);
+			WaitFor(
+				[&]
+				{
+					return BodyB.GetPosition().Equals(BodyA.GetPosition(), 0.1) &&
+						   BodyB.GetVelocity().Equals(BodyA.GetVelocity(), 0.001) &&
+						   BodyB.GetAngularVelocity().Equals(BodyA.GetAngularVelocity(), 0.001);
+				});
+			const FVector FinalPosition = BodyA.GetPosition();
+			Require(A.RequestSimulationAuthority(Id, false), "Authority release submission failed");
+			WaitFor(
+				[&]
+				{
+					return !A.GetSimulatedEntities().Contains(Id) &&
+						   BodyB.GetPosition().Equals(FinalPosition, 0.1) &&
+						   BodyB.GetVelocity().IsNearlyZero() &&
+						   BodyB.GetAngularVelocity().IsNearlyZero();
+				});
+			Require(B.RequestSimulationAuthority(Id, true), "Authority transfer failed");
+			WaitFor(
+				[&]
+				{
+					return B.GetSimulatedEntities().Contains(Id) &&
+						   BodyB.GetMotionControl() == EAGX_MotionControl::MC_DYNAMICS &&
+						   BodyA.GetMotionControl() == EAGX_MotionControl::MC_KINEMATICS;
+				});
+			BodyB.SetVelocity(FVector(100, 0, 0));
+			B.SetEnableSimulationSyncronizer(true);
+			SimulationB.Step();
+			B.SetEnableSimulationSyncronizer(false);
+			WaitFor([&] { return BodyA.GetVelocity().Equals(BodyB.GetVelocity(), 0.001); });
+			SimulationA.SetTimeStamp(10);
+			WaitFor([&] { return BodyA.GetVelocity().IsNearlyZero(); });
+			Require(A.ReleaseInterest(Request, TEXT("state-test")), "Removal submission failed");
+			WaitFor(
+				[&]
+				{
+					return EventsB.ContainsByPredicate(
+						[&](const auto& Event)
+						{
+							return Event.Type == EAGXDistributedEventType::RemoveEntity &&
+								   Event.EntityId == Id;
+						});
+				});
+			return true;
+		},
+		OutError);
 }
 #endif
 
 #if WITH_DEV_AUTOMATION_TESTS
 bool FTestUtilities::TestDistributedControlMessages(FString& OutError)
 {
-	try
-	{
-		FSimulationBarrier Simulation;
-		Simulation.AllocateNative();
-		const double InitialTime = Simulation.GetTimeStamp();
-		agxDistributed::Node::Config Config;
-		Config.addSetting("mode", "\"peer\"");
-		Config.addSetting("listen/endpoints", "[\"tcp/127.0.0.1:17590\"]");
-		Config.addSetting("scouting/multicast/enabled", "false");
-		agx::ref_ptr<agxDistributed::WorldManager> Manager =
-			new agxDistributed::WorldManager(agxDistributed::ScenarioInfo(), Config);
-		Manager->start();
-
-		auto PublisherConfig = zenoh::Config::create_default();
-		PublisherConfig.insert_json5("mode", "\"client\"");
-		PublisherConfig.insert_json5("connect/endpoints", "[\"tcp/127.0.0.1:17590\"]");
-		PublisherConfig.insert_json5("scouting/multicast/enabled", "false");
-		auto Publisher = zenoh::Session::open(std::move(PublisherConfig));
-		FDistributedApplicationBarrier Client;
-		if (!Client.Initialize(Simulation, TEXT("tcp/127.0.0.1:17590")))
-			throw std::runtime_error("Control test client initialization failed");
-		Client.StartAndLoad(5);
-		auto WaitFor = [](FDistributedApplicationBarrier& Barrier,
-						  TArray<FAGXDistributedEvent>& Pending, EAGXDistributedEventType Type)
+	return WithDistributedTestManager(
+		17590,
+		[&]
 		{
-			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
-			while (std::chrono::steady_clock::now() < Deadline)
+			auto Require = [](bool Condition, const char* Message)
 			{
-				Barrier.Poll(Pending);
-				const int32 Index = Pending.IndexOfByPredicate(
-					[Type](const FAGXDistributedEvent& Event) { return Event.Type == Type; });
-				if (Index != INDEX_NONE)
+				if (!Condition)
+					throw std::runtime_error(Message);
+			};
+			FSimulationBarrier Simulation;
+			Simulation.AllocateNative();
+			const double InitialTime = Simulation.GetTimeStamp();
+			auto PublisherConfig = zenoh::Config::create_default();
+			PublisherConfig.insert_json5("mode", "\"client\"");
+			PublisherConfig.insert_json5("connect/endpoints", "[\"tcp/127.0.0.1:17590\"]");
+			PublisherConfig.insert_json5("scouting/multicast/enabled", "false");
+			auto Publisher = zenoh::Session::open(std::move(PublisherConfig));
+			FDistributedApplicationBarrier Client, LateClient;
+			TArray<bool> Commands, LateCommands;
+			TArray<FAGXDistributedEvent> Events, LateEvents;
+			bool bProcessing = false;
+			Require(
+				Client.Initialize(Simulation, TEXT("tcp/127.0.0.1:17590")),
+				"Control test client initialization failed");
+			Client.SetSimulationControlCallback(
+				FAGXDistributedSimulationControlCallback::CreateLambda(
+					[&](bool bStart)
+					{
+						Require(
+							IsInGameThread() && bProcessing,
+							"Simulation command was not delivered synchronously");
+						Commands.Add(bStart);
+					}));
+			Client.StartAndLoad(FString(), 5);
+			auto WaitFor = [&](auto Predicate)
+			{
+				const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+				while (std::chrono::steady_clock::now() < Deadline)
 				{
-					Pending.RemoveAt(Index);
-					return;
+					bProcessing = true;
+					Client.TriggerAllProcessing();
+					LateClient.TriggerAllProcessing();
+					bProcessing = false;
+					Client.Poll(Events);
+					LateClient.Poll(LateEvents);
+					if (Predicate())
+						return;
+					FPlatformProcess::Sleep(0.005f);
 				}
-				FPlatformProcess::Sleep(0.005f);
-			}
-			throw std::runtime_error(
-				"Timed out waiting for a control event from world-tick polling without a physics "
-				"step");
-		};
-		TArray<FAGXDistributedEvent> Pending;
-		WaitFor(Client, Pending, EAGXDistributedEventType::Started);
-		auto Command = [&](const char* Action, EAGXDistributedEventType Expected)
-		{
-			Publisher.put(zenoh::KeyExpr("control/simulation"), zenoh::Bytes(Action));
-			WaitFor(Client, Pending, Expected);
-		};
-		Command("START", EAGXDistributedEventType::SimulationStart);
-		Command("STOP", EAGXDistributedEventType::SimulationPause);
-		Command("START", EAGXDistributedEventType::SimulationStart);
-		Command("PAUSE", EAGXDistributedEventType::SimulationPause);
-		Command("START", EAGXDistributedEventType::SimulationStart);
-
-		// A second client must also dispatch the cached START while physics is paused.
-		FDistributedApplicationBarrier LateClient;
-		if (!LateClient.Initialize(Simulation, TEXT("tcp/127.0.0.1:17590")))
-			throw std::runtime_error("Late control test client initialization failed");
-		LateClient.StartAndLoad(5);
-		TArray<FAGXDistributedEvent> LatePending;
-		WaitFor(LateClient, LatePending, EAGXDistributedEventType::Started);
-		WaitFor(LateClient, LatePending, EAGXDistributedEventType::SimulationStart);
-		Command("STOP", EAGXDistributedEventType::SimulationPause);
-		WaitFor(LateClient, LatePending, EAGXDistributedEventType::SimulationPause);
-		Publisher.put(zenoh::KeyExpr("control/shutdown"), zenoh::Bytes(""));
-		WaitFor(Client, Pending, EAGXDistributedEventType::ShutdownRequested);
-		WaitFor(LateClient, LatePending, EAGXDistributedEventType::ShutdownRequested);
-		if (Simulation.GetTimeStamp() != InitialTime)
-			throw std::runtime_error("Control test unexpectedly advanced physics time");
-		return true;
-	}
-	catch (const std::exception& Error)
-	{
-		OutError = UTF8_TO_TCHAR(Error.what());
-		return false;
-	}
+				throw std::runtime_error(
+					"Timed out waiting for distributed controls without a physics step");
+			};
+			WaitFor([&] { return Client.IsReady(); });
+			auto Command = [&](const char* Action, bool bExpected)
+			{
+				const int32 Previous = Commands.Num();
+				Publisher.put(zenoh::KeyExpr("control/simulation"), zenoh::Bytes(Action));
+				WaitFor([&] { return Commands.Num() > Previous; });
+				Require(Commands.Last() == bExpected, "Simulation command value differs");
+			};
+			Command("START", true);
+			Command("STOP", false);
+			Command("START", true);
+			Command("PAUSE", false);
+			Command("START", true);
+			Require(
+				LateClient.Initialize(Simulation, TEXT("tcp/127.0.0.1:17590")),
+				"Late control client initialization failed");
+			LateClient.SetSimulationControlCallback(
+				FAGXDistributedSimulationControlCallback::CreateLambda(
+					[&](bool bStart)
+					{
+						Require(
+							IsInGameThread() && bProcessing,
+							"Late simulation command was not delivered synchronously");
+						LateCommands.Add(bStart);
+					}));
+			LateClient.StartAndLoad(FString(), 5);
+			WaitFor(
+				[&]
+				{ return LateClient.IsReady() && !LateCommands.IsEmpty() && LateCommands.Last(); });
+			const int32 PreviousLate = LateCommands.Num();
+			Command("STOP", false);
+			WaitFor([&] { return LateCommands.Num() > PreviousLate && !LateCommands.Last(); });
+			Publisher.put(zenoh::KeyExpr("control/shutdown"), zenoh::Bytes(""));
+			auto HasShutdown = [](const TArray<FAGXDistributedEvent>& Pending)
+			{
+				return Pending.ContainsByPredicate(
+					[](const auto& Event)
+					{ return Event.Type == EAGXDistributedEventType::ShutdownRequested; });
+			};
+			WaitFor([&] { return HasShutdown(Events) && HasShutdown(LateEvents); });
+			Require(
+				Client.IsReady() && LateClient.IsReady(),
+				"Shutdown callback performed immediate teardown");
+			Client.Shutdown();
+			LateClient.Shutdown();
+			Require(
+				Simulation.GetTimeStamp() == InitialTime,
+				"Control test unexpectedly advanced physics time");
+			return true;
+		},
+		OutError, true);
 }
 #endif
 
@@ -1503,14 +1114,44 @@ bool FTestUtilities::TestDistributedSignals(FString& OutError)
 			Require(
 				B.Initialize(SimulationB, TEXT("tcp/127.0.0.1:17592")),
 				"Client B initialization failed");
-			A.StartAndLoad(5);
-			B.StartAndLoad(5);
+			uint64 Id = MAX_uint64;
+			TSet<uint64> SpawnedA, SpawnedB;
+			TMap<FName, FAGXDistributedSignalValue> ReceivedA, ReceivedB;
+			auto BindCallbacks = [&](FDistributedApplicationBarrier& Barrier, TSet<uint64>& Spawned,
+									 TMap<FName, FAGXDistributedSignalValue>& Received)
+			{
+				Barrier.SetSpawnEntityCallback(
+					FAGXDistributedSpawnEntityCallback::CreateLambda(
+						[&Spawned](const FAGXDistributedEvent& Event)
+						{
+							Spawned.Add(Event.EntityId);
+							FAGXDistributedSpawnEntityResult Result;
+							Result.bSucceeded = true;
+							return Result;
+						}));
+				Barrier.SetApplySignalCallback(
+					FAGXDistributedApplySignalCallback::CreateLambda(
+						[&Received, &Id, &Require](
+							uint64 EntityId, FName Name, const FAGXDistributedSignalValue& Value)
+						{
+							Require(
+								IsInGameThread() && EntityId == Id,
+								"Signal callback thread or entity differs");
+							Received.Add(Name, Value);
+						}));
+			};
+			BindCallbacks(A, SpawnedA, ReceivedA);
+			BindCallbacks(B, SpawnedB, ReceivedB);
+			A.StartAndLoad(FString(), 5);
+			B.StartAndLoad(FString(), 5);
 			TArray<FAGXDistributedEvent> EventsA, EventsB;
 			auto WaitFor = [&](auto Predicate)
 			{
 				const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
 				while (std::chrono::steady_clock::now() < Deadline)
 				{
+					A.TriggerAllProcessing();
+					B.TriggerAllProcessing();
 					A.Poll(EventsA);
 					B.Poll(EventsB);
 					if (Predicate())
@@ -1524,7 +1165,6 @@ bool FTestUtilities::TestDistributedSignals(FString& OutError)
 			Require(
 				A.EnsureEntity(Request, 0, FTransform::Identity, TEXT("typed-signals")),
 				"Ensure failed");
-			uint64 Id = MAX_uint64;
 			WaitFor(
 				[&]
 				{
@@ -1532,16 +1172,8 @@ bool FTestUtilities::TestDistributedSignals(FString& OutError)
 						if (Event.Type == EAGXDistributedEventType::SpawnRequestResult &&
 							Event.RequestId == Request && Event.bAccepted)
 							Id = Event.EntityId;
-					return Id != MAX_uint64 &&
-						   EventsB.ContainsByPredicate(
-							   [&](const auto& Event)
-							   {
-								   return Event.Type == EAGXDistributedEventType::SpawnEntity &&
-										  Event.EntityId == Id;
-							   });
+					return Id != MAX_uint64 && SpawnedA.Contains(Id) && SpawnedB.Contains(Id);
 				});
-			A.RegisterEntityBodies(Id, {});
-			B.RegisterEntityBodies(Id, {});
 			Require(A.RequestPossession(Id, true), "Possession submission failed");
 			Require(A.RequestSimulationAuthority(Id, true), "Authority submission failed");
 			WaitFor([&] { return A.IsPossessed(Id) && A.GetSimulatedEntities().Contains(Id); });
@@ -1611,44 +1243,41 @@ bool FTestUtilities::TestDistributedSignals(FString& OutError)
 						A.RouteSignal(Id, Input, Signal.Value.Unreal), "Signal submission failed");
 				}
 			};
-			auto Matches = [&](const TArray<FAGXDistributedEvent>& Events)
+			auto Matches = [&](const TMap<FName, FAGXDistributedSignalValue>& Received)
 			{
 				for (const auto& Signal : Signals)
-					if (!Events.ContainsByPredicate(
-							[&](const auto& Event)
-							{
-								if (Event.Type != EAGXDistributedEventType::ControlSignal ||
-									Event.EntityId != Id || Event.SignalName != Signal.Key ||
-									!ValuesMatch(Event.SignalValue, Signal.Value.Native))
-									return false;
-								const FName Name(*Signal.Key);
-								const FOpenPLX_Input Input(Name, Name, Signal.Value.Type);
-								const auto Unreal =
-									FDistributedApplicationBarrier::ConvertIncomingSignal(
-										Input, Event.SignalValue);
-								return Unreal.IsSet() && ValuesMatch(*Unreal, Signal.Value.Unreal);
-							}))
+				{
+					const FName Name(*Signal.Key);
+					const auto* Actual = Received.Find(Name);
+					if (Actual == nullptr || !ValuesMatch(*Actual, Signal.Value.Native))
 						return false;
+					const FOpenPLX_Input Input(Name, Name, Signal.Value.Type);
+					const auto Unreal =
+						FDistributedApplicationBarrier::ConvertIncomingSignal(Input, *Actual);
+					if (!Unreal.IsSet() || !ValuesMatch(*Unreal, Signal.Value.Unreal))
+						return false;
+				}
 				return true;
 			};
-			EventsA.Reset();
+			ReceivedA.Reset();
 			Send();
-			WaitFor([&] { return Matches(EventsA); });
+			Require(ReceivedA.IsEmpty(), "Local signal bypassed native safe-point processing");
+			WaitFor([&] { return Matches(ReceivedA); });
 
-			EventsB.Reset();
+			ReceivedB.Reset();
 			Require(A.RequestSimulationAuthority(Id, false), "Authority release failed");
 			WaitFor([&] { return !A.GetSimulatedEntities().Contains(Id); });
 			Require(B.RequestSimulationAuthority(Id, true), "Remote authority request failed");
-			WaitFor([&] { return B.GetSimulatedEntities().Contains(Id) && Matches(EventsB); });
-			EventsB.Reset();
+			WaitFor([&] { return B.GetSimulatedEntities().Contains(Id) && Matches(ReceivedB); });
+			ReceivedB.Reset();
 			Send();
-			WaitFor([&] { return Matches(EventsB); });
+			WaitFor([&] { return Matches(ReceivedB); });
 
-			EventsA.Reset();
+			ReceivedA.Reset();
 			Require(B.RequestSimulationAuthority(Id, false), "Remote release failed");
 			WaitFor([&] { return !B.GetSimulatedEntities().Contains(Id); });
 			Require(A.RequestSimulationAuthority(Id, true), "Local reacquisition failed");
-			WaitFor([&] { return A.GetSimulatedEntities().Contains(Id) && Matches(EventsA); });
+			WaitFor([&] { return A.GetSimulatedEntities().Contains(Id) && Matches(ReceivedA); });
 			A.Shutdown();
 			B.Shutdown();
 			return true;

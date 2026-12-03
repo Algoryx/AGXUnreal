@@ -13,7 +13,7 @@
 class FSimulationBarrier;
 struct FOpenPLX_Input;
 
-/** Signal storage: routing takes Unreal conventions; received events contain OpenPLX
+/** Signal storage: routing takes Unreal conventions; incoming values retain OpenPLX
  * conventions until ConvertIncomingSignal converts them using their resolved input type. */
 using FAGXDistributedSignalValue = std::variant<double, int64, bool, FVector2D, FVector>;
 
@@ -24,17 +24,11 @@ enum class EAGXDistributedEventType : uint8
 	ReleaseInterestResult,
 	StartFailed,
 	SpawnEntity,
-	EntityUpdate,
 	SpawnRequestResult,
 	AssetRegistrationResult,
 	PossessionResult,
 	SimulationAuthorityResult,
-	SimulationAuthorityChanged,
-	StaleEntityState,
-	SimulationStart,
-	SimulationPause,
-	ShutdownRequested,
-	ControlSignal
+	ShutdownRequested
 };
 
 /** A copy of an AGX Distributed event that is safe to pass to the Unreal-facing module. */
@@ -47,19 +41,8 @@ struct AGXUNREALBARRIER_API FAGXDistributedEvent
 	FGuid RequestId;
 	bool bRequestedValue {false};
 	FTransform Transform;
-	/** World-space body transforms in AssemblySerializer order, not component discovery order. */
-	TArray<FTransform> BodyTransforms;
-	/** World-space velocities in Unreal units (cm/s and degrees/s). */
-	TArray<FVector> BodyVelocities;
-	TArray<FVector> BodyAngularVelocities;
-	bool bAssigned {false};
-	bool bWasSimulating {false};
 	FString Message;
 	bool bAccepted {false};
-	FString SignalName;
-
-	/** OpenPLX units and coordinates, stored without conversion in Unreal scalar/vector types. */
-	FAGXDistributedSignalValue SignalValue {0.0};
 };
 
 /** Native objects created for an entity. Extend this as more object types are supported. */
@@ -79,7 +62,11 @@ DECLARE_DELEGATE_RetVal_OneParam(
 /** Invoked synchronously on the game thread for simulation start (true) or pause/stop (false). */
 DECLARE_DELEGATE_OneParam(FAGXDistributedSimulationControlCallback, bool);
 
-/** Owns the native AGX Distributed client without exposing AGX headers to AGXUnreal. */
+/** Invoked synchronously on the game thread. Values retain OpenPLX units and coordinates. */
+DECLARE_DELEGATE_ThreeParams(
+	FAGXDistributedApplySignalCallback, uint64, FName, const FAGXDistributedSignalValue&);
+
+/** Owns the native AGX Distributed application layer without exposing AGX headers to AGXUnreal. */
 class AGXUNREALBARRIER_API FDistributedApplicationBarrier
 {
 public:
@@ -92,6 +79,7 @@ public:
 	bool Initialize(FSimulationBarrier& Simulation, const FString& ZenohEndpoint);
 	void SetSpawnEntityCallback(FAGXDistributedSpawnEntityCallback Callback);
 	void SetSimulationControlCallback(FAGXDistributedSimulationControlCallback Callback);
+	void SetApplySignalCallback(FAGXDistributedApplySignalCallback Callback);
 	/** Start asynchronous connection and world loading from the game thread. */
 	void StartAndLoad(const FString& NodeIdentity = FString(), int32 StartTimeout = 60);
 	/** Attach or detach the native simulation synchronizer on the game thread. */
@@ -132,10 +120,6 @@ public:
 
 	/** Copy of the native simulation-authority set; no native lock escapes this call. */
 	TArray<uint64> GetSimulatedEntities() const;
-	/** Register bodies for final-state serialization during authority release/transfer. */
-	void RegisterEntityBodies(uint64 EntityId, const TArray<FRigidBodyBarrier>& Bodies);
-	/** Publish complete body lists in AssemblySerializer order. Called on the game thread. */
-	void SendEntityUpdates(const TMap<uint64, TArray<FRigidBodyBarrier>>& EntityBodies);
 
 	void Shutdown();
 

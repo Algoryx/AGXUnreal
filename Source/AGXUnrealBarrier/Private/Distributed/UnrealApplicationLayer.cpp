@@ -7,6 +7,7 @@
 #include "BarrierOnly/AGXRefs.h"
 #include "BarrierOnly/AGXTypeConversions.h"
 #include "Distributed/DistributedBodyState.h"
+#include "Distributed/DistributedEventQueue.h"
 
 // Unreal Engine includes.
 #include "Misc/ScopeExit.h"
@@ -15,10 +16,14 @@
 #include <cstddef>
 #include <exception>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
+#include <variant>
 
 // AGX Dynamics includes.
 #include <BeginAGXIncludes.h>
+#include <agx/Vec2.h>
+#include <agx/Vec3.h>
 #include <agxDistributed/Entity.h>
 #include <agxSDK/Collection.h>
 #include <agxUtil/agxUtil.h>
@@ -45,6 +50,12 @@ void FUnrealApplicationLayer::SetSimulationControlCallback(
 	SimulationControlCallback = MoveTemp(Callback);
 }
 
+void FUnrealApplicationLayer::SetApplySignalCallback(FAGXDistributedApplySignalCallback Callback)
+{
+	check(IsInGameThread());
+	ApplySignalCallback = MoveTemp(Callback);
+}
+
 std::future<void> FUnrealApplicationLayer::StartAndLoad(
 	const FString& NodeIdentity, int32 StartTimeout)
 {
@@ -58,9 +69,68 @@ std::future<void> FUnrealApplicationLayer::StartAndLoad(
 		std::move(NativeIdentity), static_cast<size_t>(StartTimeout));
 }
 
+TArray<uint64> FUnrealApplicationLayer::GetSimulatedEntities()
+{
+	check(IsInGameThread());
+	TArray<uint64> Result;
+	const auto Entities = getSimulatedEntities();
+	for (agxDistributed::EntityId Id : Entities.m_entityIds)
+		Result.Add(Id.getId());
+	return Result;
+}
+
 void FUnrealApplicationLayer::applySignal(agxDistributed::EntityId, const std::string&, double)
 {
-	// TODO: Apply control signals to the entity.
+	checkNoEntry();
+}
+
+void FUnrealApplicationLayer::applySignal(agxDistributed::EntityId, const std::string&, int64_t)
+{
+	checkNoEntry();
+}
+
+void FUnrealApplicationLayer::applySignal(agxDistributed::EntityId, const std::string&, bool)
+{
+	checkNoEntry();
+}
+
+void FUnrealApplicationLayer::applySignal(
+	agxDistributed::EntityId, const std::string&, const agx::Vec2&)
+{
+	checkNoEntry();
+}
+
+void FUnrealApplicationLayer::applySignal(
+	agxDistributed::EntityId, const std::string&, const agx::Vec3&)
+{
+	checkNoEntry();
+}
+
+void FUnrealApplicationLayer::applySignal(
+	agxDistributed::EntityId EntityId, const std::string& Name,
+	const agxDistributed::SignalValue& Value)
+{
+	check(IsInGameThread());
+	if (Name.empty() || !isSimulated(EntityId))
+		return;
+
+	// Preserve OpenPLX conventions until the subsystem resolves the receiving input type.
+	const FAGXDistributedSignalValue StoredValue = std::visit(
+		[](const auto& Payload) -> FAGXDistributedSignalValue
+		{
+			using T = std::decay_t<decltype(Payload)>;
+			if constexpr (std::is_same_v<T, agx::Vec2>)
+				return FVector2D(Payload.x(), Payload.y());
+			else if constexpr (std::is_same_v<T, agx::Vec3>)
+				return FVector(Payload.x(), Payload.y(), Payload.z());
+			else if constexpr (std::is_same_v<T, int64_t>)
+				return static_cast<int64>(Payload);
+			else
+				return Payload;
+		},
+		Value);
+	ApplySignalCallback.ExecuteIfBound(
+		EntityId.getId(), FName(UTF8_TO_TCHAR(Name.c_str())), StoredValue);
 }
 
 void FUnrealApplicationLayer::serializeEntity(
@@ -91,6 +161,23 @@ void FUnrealApplicationLayer::onSimulationControlMessage(bool bStart)
 {
 	check(IsInGameThread());
 	SimulationControlCallback.ExecuteIfBound(bStart);
+}
+
+void FUnrealApplicationLayer::onShutdownControlMessage()
+{
+	// Defer teardown until native control-message processing has returned.
+	FAGXDistributedEvent Event;
+	Event.Type = EAGXDistributedEventType::ShutdownRequested;
+	Events->Push(MoveTemp(Event));
+}
+
+void FUnrealApplicationLayer::onRemoveEntity(agxDistributed::EntityId EntityId)
+{
+	// This can run on a Zenoh thread. Defer Actor cleanup to the game thread.
+	FAGXDistributedEvent Event;
+	Event.Type = EAGXDistributedEventType::RemoveEntity;
+	Event.EntityId = EntityId.getId();
+	Events->Push(MoveTemp(Event));
 }
 
 void FUnrealApplicationLayer::instantiateAsset(
