@@ -76,6 +76,8 @@ void UAGX_DistributedWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		Barrier.SetSpawnEntityCallback(
 			FAGXDistributedSpawnEntityCallback::CreateUObject(
 				this, &ThisClass::HandleSpawnEntityEvent));
+		Barrier.SetRemoveEntityCallback(
+			FAGXDistributedRemoveEntityCallback::CreateUObject(this, &ThisClass::RemoveEntity));
 		Barrier.SetSimulationControlCallback(
 			FAGXDistributedSimulationControlCallback::CreateUObject(
 				this, &ThisClass::HandleSimulationControlMessage));
@@ -364,23 +366,6 @@ void UAGX_DistributedWorldSubsystem::HandleEvent(const FAGXDistributedEvent& Eve
 {
 	switch (Event.Type)
 	{
-		case EAGXDistributedEventType::RemoveEntity:
-		{
-			RemovedEntityIds.Add(Event.EntityId);
-			EntityErrors.Remove(Event.EntityId);
-			if (auto* Entry = EntityActors.Find(Event.EntityId))
-			{
-				ActorSignalRerouters.Remove(*Entry);
-				CachedSignalHandlers.Remove(*Entry);
-				if (AActor* Actor = Entry->Get())
-					Actor->Destroy();
-			}
-			EntityActors.Remove(Event.EntityId);
-			for (auto& Pair : SpawnRequests)
-				if (Pair.Value.Result.EntityId == static_cast<int64>(Event.EntityId))
-					Pair.Value.Result.Entity = nullptr;
-			break;
-		}
 		case EAGXDistributedEventType::ReleaseInterestResult:
 			if (auto* Request = SpawnRequests.Find(Event.RequestId))
 			{
@@ -464,6 +449,31 @@ void UAGX_DistributedWorldSubsystem::HandleEvent(const FAGXDistributedEvent& Eve
 			ShutdownClient();
 			break;
 	}
+}
+
+void UAGX_DistributedWorldSubsystem::RemoveEntity(uint64 EntityId)
+{
+	check(IsInGameThread());
+	if (bShutdownRequested)
+		return;
+
+	RemovedEntityIds.Add(EntityId);
+	EntityErrors.Remove(EntityId);
+	TWeakObjectPtr<AActor> RemovedActor;
+	if (EntityActors.RemoveAndCopyValue(EntityId, RemovedActor))
+	{
+		ActorSignalRerouters.Remove(RemovedActor);
+		CachedSignalHandlers.Remove(RemovedActor);
+	}
+
+	for (auto& Pair : SpawnRequests)
+		if (Pair.Value.Result.EntityId >= 0 &&
+			static_cast<uint64>(Pair.Value.Result.EntityId) == EntityId)
+			Pair.Value.Result.Entity = nullptr;
+
+	if (AActor* Actor = RemovedActor.Get())
+		if (UWorld* World = Actor->GetWorld())
+			World->DestroyActor(Actor);
 }
 
 FAGXDistributedSpawnEntityResult UAGX_DistributedWorldSubsystem::HandleSpawnEntityEvent(

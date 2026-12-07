@@ -185,6 +185,7 @@ private:
 	TMap<uint64, FString> EntityErrors;
 	void HandleStartCompleted(bool bSucceeded, const FString& Message);
 	void HandleEvent(const FAGXDistributedEvent& Event);
+	void RemoveEntity(uint64 EntityId);
 	void HandleSimulationControlMessage(bool bStart);
 	FAGXDistributedSpawnEntityResult HandleSpawnEntityEvent(const FAGXDistributedEvent& Event);
 	FAGXDistributedSpawnEntityResult CollectSpawnedEntityObjects(uint64 EntityId, AActor& Actor);

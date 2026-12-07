@@ -51,6 +51,12 @@ void FUnrealApplicationLayer::SetSpawnEntityCallback(FAGXDistributedSpawnEntityC
 	SpawnEntityCallback = MoveTemp(Callback);
 }
 
+void FUnrealApplicationLayer::SetRemoveEntityCallback(FAGXDistributedRemoveEntityCallback Callback)
+{
+	check(IsInGameThread());
+	RemoveEntityCallback = MoveTemp(Callback);
+}
+
 void FUnrealApplicationLayer::SetSimulationControlCallback(
 	FAGXDistributedSimulationControlCallback Callback)
 {
@@ -239,13 +245,13 @@ void FUnrealApplicationLayer::onShutdownControlMessage()
 	Events->Push(MoveTemp(Event));
 }
 
-void FUnrealApplicationLayer::onRemoveEntity(agxDistributed::EntityId EntityId)
+void FUnrealApplicationLayer::removeEntity(agxDistributed::EntityId EntityId)
 {
-	// This can run on a Zenoh thread. Defer Actor cleanup to the game thread.
-	FAGXDistributedEvent Event;
-	Event.Type = EAGXDistributedEventType::RemoveEntity;
-	Event.EntityId = EntityId.getId();
-	Events->Push(MoveTemp(Event));
+	check(IsInGameThread());
+
+	// Actor teardown may shut down the barrier and unbind the stored delegate.
+	const auto Callback = RemoveEntityCallback;
+	Callback.ExecuteIfBound(EntityId.getId());
 }
 
 void FUnrealApplicationLayer::instantiateAsset(

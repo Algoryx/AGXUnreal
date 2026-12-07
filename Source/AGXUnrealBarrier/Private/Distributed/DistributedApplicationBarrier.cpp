@@ -246,6 +246,14 @@ void FDistributedApplicationBarrier::SetSpawnEntityCallback(
 		Impl->Native->SetSpawnEntityCallback(MoveTemp(Callback));
 }
 
+void FDistributedApplicationBarrier::SetRemoveEntityCallback(
+	FAGXDistributedRemoveEntityCallback Callback)
+{
+	check(IsInGameThread());
+	if (Impl->Native != nullptr)
+		Impl->Native->SetRemoveEntityCallback(MoveTemp(Callback));
+}
+
 void FDistributedApplicationBarrier::SetSimulationControlCallback(
 	FAGXDistributedSimulationControlCallback Callback)
 {
@@ -445,6 +453,11 @@ void FDistributedApplicationBarrier::Poll(TArray<FAGXDistributedEvent>& OutEvent
 	PollAssignments(Impl->Possessions, EAGXDistributedEventType::PossessionResult);
 	PollAssignments(Impl->Authorities, EAGXDistributedEventType::SimulationAuthorityResult);
 	Impl->Events->Drain(OutEvents);
+
+	// Actor teardown runs outside the simulation step. Keep the native layer alive if
+	// a removal callback shuts down the barrier while the batch is being processed.
+	const auto Native = Impl->Native;
+	Native->triggerRemovedEntitiesProcessing();
 }
 
 bool FDistributedApplicationBarrier::IsReady() const
@@ -726,6 +739,7 @@ void FDistributedApplicationBarrier::Shutdown()
 	if (Impl->Native != nullptr)
 	{
 		Impl->Native->SetSpawnEntityCallback(FAGXDistributedSpawnEntityCallback());
+		Impl->Native->SetRemoveEntityCallback(FAGXDistributedRemoveEntityCallback());
 		Impl->Native->SetSimulationControlCallback(FAGXDistributedSimulationControlCallback());
 		Impl->Native->SetApplySignalCallback(FAGXDistributedApplySignalCallback());
 		Impl->Native->Shutdown();
@@ -830,6 +844,14 @@ bool FTestUtilities::TestDistributedEntityState(FString& OutError)
 			};
 			BindSpawn(A, BodyA, SpawnedA);
 			BindSpawn(B, BodyB, SpawnedB);
+			TSet<uint64> RemovedB;
+			B.SetRemoveEntityCallback(
+				FAGXDistributedRemoveEntityCallback::CreateLambda(
+					[&RemovedB, &Require](uint64 EntityId)
+					{
+						Require(IsInGameThread(), "Remove callback ran off the game thread");
+						RemovedB.Add(EntityId);
+					}));
 			A.StartAndLoad(FString(), 5);
 			B.StartAndLoad(FString(), 5);
 			TArray<FAGXDistributedEvent> EventsA, EventsB;
@@ -947,16 +969,7 @@ bool FTestUtilities::TestDistributedEntityState(FString& OutError)
 			SimulationA.SetTimeStamp(10);
 			WaitFor([&] { return BodyA.GetVelocity().IsNearlyZero(); });
 			Require(A.ReleaseInterest(Request, TEXT("state-test")), "Removal submission failed");
-			WaitFor(
-				[&]
-				{
-					return EventsB.ContainsByPredicate(
-						[&](const auto& Event)
-						{
-							return Event.Type == EAGXDistributedEventType::RemoveEntity &&
-								   Event.EntityId == Id;
-						});
-				});
+			WaitFor([&] { return RemovedB.Contains(Id); });
 			return true;
 		},
 		OutError);

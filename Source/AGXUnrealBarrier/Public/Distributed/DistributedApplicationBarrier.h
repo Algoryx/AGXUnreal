@@ -19,7 +19,6 @@ using FAGXDistributedSignalValue = std::variant<double, int64, bool, FVector2D, 
 
 enum class EAGXDistributedEventType : uint8
 {
-	RemoveEntity,
 	ReleaseInterestResult,
 	SpawnEntity,
 	SpawnRequestResult,
@@ -57,6 +56,9 @@ DECLARE_DELEGATE_RetVal_OneParam(
 	FAGXDistributedSpawnEntityResult, FAGXDistributedSpawnEntityCallback,
 	const FAGXDistributedEvent&);
 
+/** Invoked by Poll on the game thread with the removed entity's ID. */
+DECLARE_DELEGATE_OneParam(FAGXDistributedRemoveEntityCallback, uint64);
+
 /** Invoked synchronously on the game thread for simulation start (true) or pause/stop (false). */
 DECLARE_DELEGATE_OneParam(FAGXDistributedSimulationControlCallback, bool);
 
@@ -81,6 +83,7 @@ public:
 	bool Initialize(FSimulationBarrier& Simulation, const FString& ZenohEndpoint);
 	void SetStartCompletedCallback(FAGXDistributedStartCompletedCallback Callback);
 	void SetSpawnEntityCallback(FAGXDistributedSpawnEntityCallback Callback);
+	void SetRemoveEntityCallback(FAGXDistributedRemoveEntityCallback Callback);
 	void SetSimulationControlCallback(FAGXDistributedSimulationControlCallback Callback);
 	void SetApplySignalCallback(FAGXDistributedApplySignalCallback Callback);
 	/** Start asynchronous connection and world loading from the game thread. */

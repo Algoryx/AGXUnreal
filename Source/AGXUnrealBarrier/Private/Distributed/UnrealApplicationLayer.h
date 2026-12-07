@@ -41,6 +41,7 @@ public:
 
 	void SetStartCompletedCallback(FAGXDistributedStartCompletedCallback Callback);
 	void SetSpawnEntityCallback(FAGXDistributedSpawnEntityCallback Callback);
+	void SetRemoveEntityCallback(FAGXDistributedRemoveEntityCallback Callback);
 	void SetSimulationControlCallback(FAGXDistributedSimulationControlCallback Callback);
 	void SetApplySignalCallback(FAGXDistributedApplySignalCallback Callback);
 
@@ -75,7 +76,7 @@ public:
 protected:
 	void onSimulationControlMessage(bool bStart) override;
 	void onShutdownControlMessage() override;
-	void onRemoveEntity(agxDistributed::EntityId EntityId) override;
+	void removeEntity(agxDistributed::EntityId EntityId) override;
 	void instantiateAsset(
 		agxDistributed::EntityId EntityId, agxDistributed::AssetId AssetId,
 		agx::AffineMatrix4x4 AssetTransform) override;
@@ -87,6 +88,7 @@ private:
 	bool bReady {false};
 	FAGXDistributedStartCompletedCallback StartCompletedCallback;
 	FAGXDistributedSpawnEntityCallback SpawnEntityCallback;
+	FAGXDistributedRemoveEntityCallback RemoveEntityCallback;
 	FAGXDistributedSimulationControlCallback SimulationControlCallback;
 	FAGXDistributedApplySignalCallback ApplySignalCallback;
 	std::shared_ptr<FEventQueue> Events;
