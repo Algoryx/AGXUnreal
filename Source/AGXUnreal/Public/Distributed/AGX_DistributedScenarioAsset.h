@@ -21,10 +21,6 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Spawning", meta = (ClampMin = "1"))
 	int32 MaxSpawnRequestsPerTick {32};
 
-	/** Limit potentially expensive Actor/Blueprint creation per world tick. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Spawning", meta = (ClampMin = "1"))
-	int32 MaxActorCreationsPerTick {16};
-
 	/** Local mappings for all assets this client may receive. Network registration is lazy. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Assets")
 	TArray<TObjectPtr<UAGX_DistributedAsset>> Assets;
