@@ -70,6 +70,9 @@ void UAGX_DistributedWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 
 	if (Barrier.Initialize(*Simulation->GetNative(), Scenario->ZenohEndpoint))
 	{
+		Barrier.SetStartCompletedCallback(
+			FAGXDistributedStartCompletedCallback::CreateUObject(
+				this, &ThisClass::HandleStartCompleted));
 		Barrier.SetSpawnEntityCallback(
 			FAGXDistributedSpawnEntityCallback::CreateUObject(
 				this, &ThisClass::HandleSpawnEntityEvent));
@@ -139,6 +142,8 @@ void UAGX_DistributedWorldSubsystem::Tick(float DeltaTime)
 
 	TArray<FAGXDistributedEvent> Events;
 	Barrier.Poll(Events);
+	if (bShutdownRequested)
+		return;
 	for (const FAGXDistributedEvent& Event : Events)
 	{
 		HandleEvent(Event);
@@ -336,19 +341,29 @@ void UAGX_DistributedWorldSubsystem::HandleSimulationControlMessage(bool bStart)
 		bStart ? TEXT("started") : TEXT("paused"));
 }
 
+void UAGX_DistributedWorldSubsystem::HandleStartCompleted(bool bSucceeded, const FString& Message)
+{
+	check(IsInGameThread());
+	if (bShutdownRequested || Scenario == nullptr)
+		return;
+
+	if (bSucceeded)
+	{
+		UE_LOG(LogAGX, Log, TEXT("AGX Distributed joined world as node '%s'."), *Message);
+		if (Scenario->EntityIdToPossess >= 0)
+			RequestPossession(Scenario->EntityIdToPossess, true);
+	}
+	else
+	{
+		UE_LOG(LogAGX, Warning, TEXT("AGX Distributed join failed: %s"), *Message);
+		NextStartAttemptTime = FPlatformTime::Seconds() + 5.0;
+	}
+}
+
 void UAGX_DistributedWorldSubsystem::HandleEvent(const FAGXDistributedEvent& Event)
 {
 	switch (Event.Type)
 	{
-		case EAGXDistributedEventType::Started:
-			UE_LOG(LogAGX, Log, TEXT("AGX Distributed joined world as node '%s'."), *Event.Message);
-			if (Scenario->EntityIdToPossess >= 0)
-				RequestPossession(Scenario->EntityIdToPossess, true);
-			break;
-		case EAGXDistributedEventType::StartFailed:
-			UE_LOG(LogAGX, Warning, TEXT("AGX Distributed join failed: %s"), *Event.Message);
-			NextStartAttemptTime = FPlatformTime::Seconds() + 5.0;
-			break;
 		case EAGXDistributedEventType::RemoveEntity:
 		{
 			RemovedEntityIds.Add(Event.EntityId);

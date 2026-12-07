@@ -13,6 +13,7 @@
 #include "Misc/ScopeExit.h"
 
 // Standard library includes.
+#include <chrono>
 #include <cstddef>
 #include <exception>
 #include <stdexcept>
@@ -37,6 +38,13 @@ FUnrealApplicationLayer::FUnrealApplicationLayer(
 {
 }
 
+void FUnrealApplicationLayer::SetStartCompletedCallback(
+	FAGXDistributedStartCompletedCallback Callback)
+{
+	check(IsInGameThread());
+	StartCompletedCallback = MoveTemp(Callback);
+}
+
 void FUnrealApplicationLayer::SetSpawnEntityCallback(FAGXDistributedSpawnEntityCallback Callback)
 {
 	check(IsInGameThread());
@@ -56,17 +64,77 @@ void FUnrealApplicationLayer::SetApplySignalCallback(FAGXDistributedApplySignalC
 	ApplySignalCallback = MoveTemp(Callback);
 }
 
-std::future<void> FUnrealApplicationLayer::StartAndLoad(
-	const FString& NodeIdentity, int32 StartTimeout)
+void FUnrealApplicationLayer::StartAndLoad(const FString& NodeIdentity, int32 StartTimeout)
 {
-	std::string NativeIdentity =
-		agxUtil::copyContainerMemory(std::string(TCHAR_TO_UTF8(*NodeIdentity)));
-	ON_SCOPE_EXIT
+	check(IsInGameThread());
+	if (bReady || StartFuture.valid())
+		return;
+
+	FString ErrorMessage;
+	try
 	{
-		agxUtil::freeContainerMemory(NativeIdentity);
-	};
-	return agxDistributed::AgxApplicationLayer::startAndLoad(
-		std::move(NativeIdentity), static_cast<size_t>(StartTimeout));
+		std::string NativeIdentity =
+			agxUtil::copyContainerMemory(std::string(TCHAR_TO_UTF8(*NodeIdentity)));
+		ON_SCOPE_EXIT
+		{
+			agxUtil::freeContainerMemory(NativeIdentity);
+		};
+		StartFuture = agxDistributed::AgxApplicationLayer::startAndLoad(
+			std::move(NativeIdentity), static_cast<size_t>(StartTimeout));
+		return;
+	}
+	catch (const std::exception& Error)
+	{
+		ErrorMessage = UTF8_TO_TCHAR(Error.what());
+	}
+
+	// The callback may release the barrier's reference and unbind the stored delegate.
+	agx::ref_ptr<FUnrealApplicationLayer> KeepAlive(this);
+	const auto Callback = StartCompletedCallback;
+	Callback.ExecuteIfBound(false, ErrorMessage);
+}
+
+void FUnrealApplicationLayer::ProcessStartCompletion()
+{
+	check(IsInGameThread());
+	using namespace std::chrono_literals;
+	if (!StartFuture.valid() || StartFuture.wait_for(0ms) != std::future_status::ready)
+		return;
+
+	bool bSucceeded = false;
+	FString Message;
+	try
+	{
+		StartFuture.get();
+		Message = UTF8_TO_TCHAR(getNodeId().getId().c_str());
+		bReady = true;
+		bSucceeded = true;
+	}
+	catch (const std::exception& Error)
+	{
+		Message = UTF8_TO_TCHAR(Error.what());
+	}
+
+	// Keep the adapter alive through callback-driven shutdown, outside native error handling.
+	agx::ref_ptr<FUnrealApplicationLayer> KeepAlive(this);
+	const auto Callback = StartCompletedCallback;
+	Callback.ExecuteIfBound(bSucceeded, Message);
+}
+
+bool FUnrealApplicationLayer::IsReady() const
+{
+	return bReady;
+}
+
+void FUnrealApplicationLayer::Shutdown()
+{
+	check(IsInGameThread());
+	StartCompletedCallback.Unbind();
+	bReady = false;
+	shutdownApplicationLayer();
+
+	// Release the async state, which may retain a reference to this adapter.
+	StartFuture = std::future<void>();
 }
 
 TArray<uint64> FUnrealApplicationLayer::GetSimulatedEntities()

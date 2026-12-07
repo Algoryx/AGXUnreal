@@ -19,10 +19,8 @@ using FAGXDistributedSignalValue = std::variant<double, int64, bool, FVector2D, 
 
 enum class EAGXDistributedEventType : uint8
 {
-	Started,
 	RemoveEntity,
 	ReleaseInterestResult,
-	StartFailed,
 	SpawnEntity,
 	SpawnRequestResult,
 	AssetRegistrationResult,
@@ -34,7 +32,7 @@ enum class EAGXDistributedEventType : uint8
 /** A copy of an AGX Distributed event that is safe to pass to the Unreal-facing module. */
 struct AGXUNREALBARRIER_API FAGXDistributedEvent
 {
-	EAGXDistributedEventType Type {EAGXDistributedEventType::StartFailed};
+	EAGXDistributedEventType Type {EAGXDistributedEventType::ShutdownRequested};
 	uint64 EntityId {MAX_uint64};
 	uint64 AssetId {MAX_uint64};
 	FString AssetPath;
@@ -66,6 +64,10 @@ DECLARE_DELEGATE_OneParam(FAGXDistributedSimulationControlCallback, bool);
 DECLARE_DELEGATE_ThreeParams(
 	FAGXDistributedApplySignalCallback, uint64, FName, const FAGXDistributedSignalValue&);
 
+/** Invoked on the game thread by Poll, or before StartAndLoad returns on synchronous failure.
+ * Message contains the node ID on success and the error on failure. */
+DECLARE_DELEGATE_TwoParams(FAGXDistributedStartCompletedCallback, bool, const FString&);
+
 /** Owns the native AGX Distributed application layer without exposing AGX headers to AGXUnreal. */
 class AGXUNREALBARRIER_API FDistributedApplicationBarrier
 {
@@ -77,6 +79,7 @@ public:
 	FDistributedApplicationBarrier& operator=(const FDistributedApplicationBarrier&) = delete;
 
 	bool Initialize(FSimulationBarrier& Simulation, const FString& ZenohEndpoint);
+	void SetStartCompletedCallback(FAGXDistributedStartCompletedCallback Callback);
 	void SetSpawnEntityCallback(FAGXDistributedSpawnEntityCallback Callback);
 	void SetSimulationControlCallback(FAGXDistributedSimulationControlCallback Callback);
 	void SetApplySignalCallback(FAGXDistributedApplySignalCallback Callback);

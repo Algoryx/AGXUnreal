@@ -176,7 +176,6 @@ struct FDistributedApplicationBarrier::FImpl
 
 	agx::ref_ptr<FUnrealApplicationLayer> Native;
 	std::shared_ptr<FEventQueue> Events {std::make_shared<FEventQueue>()};
-	std::future<void> StartFuture;
 	std::vector<FPendingSpawn> Spawns;
 	std::vector<FRegisteringAsset> RegisteringAssets;
 	std::vector<FPendingRegistration> Registrations;
@@ -189,7 +188,6 @@ struct FDistributedApplicationBarrier::FImpl
 	std::vector<FPendingRelease> Releases;
 	std::vector<FPendingAssignment> Possessions;
 	std::vector<FPendingAssignment> Authorities;
-	bool bReady {false};
 };
 
 FDistributedApplicationBarrier::FDistributedApplicationBarrier()
@@ -232,6 +230,14 @@ bool FDistributedApplicationBarrier::Initialize(
 	}
 }
 
+void FDistributedApplicationBarrier::SetStartCompletedCallback(
+	FAGXDistributedStartCompletedCallback Callback)
+{
+	check(IsInGameThread());
+	if (Impl->Native != nullptr)
+		Impl->Native->SetStartCompletedCallback(MoveTemp(Callback));
+}
+
 void FDistributedApplicationBarrier::SetSpawnEntityCallback(
 	FAGXDistributedSpawnEntityCallback Callback)
 {
@@ -259,19 +265,8 @@ void FDistributedApplicationBarrier::SetApplySignalCallback(
 void FDistributedApplicationBarrier::StartAndLoad(const FString& NodeIdentity, int32 StartTimeout)
 {
 	check(IsInGameThread());
-	if (Impl->Native == nullptr || Impl->bReady || Impl->StartFuture.valid())
-		return;
-	try
-	{
-		Impl->StartFuture = Impl->Native->StartAndLoad(NodeIdentity, StartTimeout);
-	}
-	catch (const std::exception& Error)
-	{
-		FAGXDistributedEvent Event;
-		Event.Type = EAGXDistributedEventType::StartFailed;
-		Event.Message = FString(UTF8_TO_TCHAR(Error.what()));
-		Impl->Events->Push(MoveTemp(Event));
-	}
+	if (Impl->Native != nullptr)
+		Impl->Native->StartAndLoad(NodeIdentity, StartTimeout);
 }
 
 void FDistributedApplicationBarrier::SetEnableSimulationSyncronizer(bool bEnable)
@@ -290,7 +285,7 @@ bool FDistributedApplicationBarrier::GetEnableSimulationSyncronizer() const
 void FDistributedApplicationBarrier::TriggerAllProcessing()
 {
 	check(IsInGameThread());
-	if (!Impl->bReady || Impl->Native == nullptr)
+	if (!IsReady())
 		return;
 
 	Impl->Native->setLocalSimulationTime(Impl->Native->getSimulation()->getTimeStamp());
@@ -304,26 +299,12 @@ void FDistributedApplicationBarrier::TriggerAllProcessing()
 
 void FDistributedApplicationBarrier::Poll(TArray<FAGXDistributedEvent>& OutEvents)
 {
-	// Q: Should std::future cross the Barrier ABI, or should all completions remain here?
-	// This first pass keeps futures here and emits copied, Unreal-compatible events.
+	check(IsInGameThread());
 	using namespace std::chrono_literals;
-	if (Impl->StartFuture.valid() && FutureReady(Impl->StartFuture.wait_for(0ms)))
-	{
-		FAGXDistributedEvent Event;
-		try
-		{
-			Impl->StartFuture.get();
-			Impl->bReady = true;
-			Event.Type = EAGXDistributedEventType::Started;
-			Event.Message = GetNodeId();
-		}
-		catch (const std::exception& Error)
-		{
-			Event.Type = EAGXDistributedEventType::StartFailed;
-			Event.Message = FString(UTF8_TO_TCHAR(Error.what()));
-		}
-		Impl->Events->Push(MoveTemp(Event));
-	}
+	if (Impl->Native != nullptr)
+		Impl->Native->ProcessStartCompletion();
+	if (Impl->Native == nullptr)
+		return;
 
 	for (auto It = Impl->Registrations.begin(); It != Impl->Registrations.end();)
 	{
@@ -468,7 +449,7 @@ void FDistributedApplicationBarrier::Poll(TArray<FAGXDistributedEvent>& OutEvent
 
 bool FDistributedApplicationBarrier::IsReady() const
 {
-	return Impl->bReady;
+	return Impl->Native != nullptr && Impl->Native->IsReady();
 }
 
 FString FDistributedApplicationBarrier::GetNodeId() const
@@ -747,10 +728,9 @@ void FDistributedApplicationBarrier::Shutdown()
 		Impl->Native->SetSpawnEntityCallback(FAGXDistributedSpawnEntityCallback());
 		Impl->Native->SetSimulationControlCallback(FAGXDistributedSimulationControlCallback());
 		Impl->Native->SetApplySignalCallback(FAGXDistributedApplySignalCallback());
-		Impl->Native->shutdownApplicationLayer();
+		Impl->Native->Shutdown();
 		Impl->Native = nullptr;
 	}
-	Impl->bReady = false;
 	Impl->Spawns.clear();
 	Impl->Registrations.clear();
 	Impl->RegisteringAssets.clear();

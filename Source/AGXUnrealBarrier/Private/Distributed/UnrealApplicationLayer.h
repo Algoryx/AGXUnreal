@@ -39,12 +39,17 @@ public:
 		agxSDK::Simulation& Simulation, const agxDistributed::Node::Config& Config,
 		std::shared_ptr<FEventQueue> InEvents);
 
+	void SetStartCompletedCallback(FAGXDistributedStartCompletedCallback Callback);
 	void SetSpawnEntityCallback(FAGXDistributedSpawnEntityCallback Callback);
 	void SetSimulationControlCallback(FAGXDistributedSimulationControlCallback Callback);
 	void SetApplySignalCallback(FAGXDistributedApplySignalCallback Callback);
 
-	std::future<void> StartAndLoad(
-		const FString& NodeIdentity = FString(), int32 StartTimeout = 60);
+	void StartAndLoad(const FString& NodeIdentity = FString(), int32 StartTimeout = 60);
+
+	/** Observe asynchronous start completion and notify the application on the game thread. */
+	void ProcessStartCompletion();
+	bool IsReady() const;
+	void Shutdown();
 
 	TArray<uint64> GetSimulatedEntities();
 
@@ -78,6 +83,9 @@ protected:
 		std::vector<agxDistributed::EntityId>&& UpdatedEntities) override;
 
 private:
+	std::future<void> StartFuture;
+	bool bReady {false};
+	FAGXDistributedStartCompletedCallback StartCompletedCallback;
 	FAGXDistributedSpawnEntityCallback SpawnEntityCallback;
 	FAGXDistributedSimulationControlCallback SimulationControlCallback;
 	FAGXDistributedApplySignalCallback ApplySignalCallback;

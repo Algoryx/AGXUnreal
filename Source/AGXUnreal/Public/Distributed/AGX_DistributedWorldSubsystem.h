@@ -183,6 +183,7 @@ private:
 	TSet<TWeakObjectPtr<UAGX_DistributedSpawnBubbleComponent>> SpawnBubbles;
 	TSet<uint64> RemovedEntityIds;
 	TMap<uint64, FString> EntityErrors;
+	void HandleStartCompleted(bool bSucceeded, const FString& Message);
 	void HandleEvent(const FAGXDistributedEvent& Event);
 	void HandleSimulationControlMessage(bool bStart);
 	FAGXDistributedSpawnEntityResult HandleSpawnEntityEvent(const FAGXDistributedEvent& Event);
