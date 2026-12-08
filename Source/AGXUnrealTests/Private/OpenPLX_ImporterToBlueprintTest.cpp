@@ -593,7 +593,7 @@ public:
 			TEXT("RenderMesh"),
 			TEXT("StaticMesh"),
 			TEXT("BP_sensors_imu.uasset"),
-			TEXT("MI_TestSceneimubodyvisualmaterial.uasset"),
+			TEXT("MI_imubodyvisualmaterial.uasset"),
 			TEXT("SM_RenderMesh_DFDFC105AF455320A605D2BED084F5EE.uasset"),
 			TEXT("SM_CollisionMesh_0E82799234255ED3BB13025826E4FC89.uasset")};
 	}

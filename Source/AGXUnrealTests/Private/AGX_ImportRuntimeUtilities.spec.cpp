@@ -11,6 +11,7 @@
 
 // Unreal Engine includes.
 #include "Misc/AutomationTest.h"
+#include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
 
 BEGIN_DEFINE_SPEC(
@@ -31,7 +32,7 @@ void FAGX_ImportRuntimeUtilitiesSpec::Define()
 		   NativeContact.AllocateNative(&Box, &Ground);
 
 		   FAGX_ImportContext Context;
-		   Context.Outer = NewObject<UObject>();
+		   Context.Outer = CreatePackage(nullptr);
 		   Context.RootModelName = TEXT("Scene");
 
 		   UAGX_ContactMaterial* Contact = NewObject<UAGX_ContactMaterial>(Context.Outer);
@@ -61,7 +62,7 @@ void FAGX_ImportRuntimeUtilitiesSpec::Define()
 		   NativeMaterial.AllocateNative(TEXT("SceneMaterial"));
 
 		   FAGX_ImportContext Context;
-		   Context.Outer = NewObject<UObject>();
+		   Context.Outer = CreatePackage(nullptr);
 		   Context.RootModelName = TEXT("Scene");
 
 		   UAGX_ShapeMaterial* Material =
