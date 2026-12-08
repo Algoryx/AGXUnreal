@@ -145,7 +145,6 @@ FString FAGX_ImportRuntimeUtilities::RemoveModelNameFromBarrierName(
 		return BarrierName;
 
 	FString Name = BarrierName;
-	Name.RemoveFromStart(Context->RootModelName);
-	Name.RemoveFromStart(".");
+	Name.RemoveFromStart(Context->RootModelName + TEXT("."));
 	return Name;
 }
