@@ -21,7 +21,10 @@
 #include "Materials/AGX_ShapeMaterial.h"
 #include "OpenPLX/OpenPLX_RenderUtilities.h"
 #include "OpenPLX/OpenPLX_SignalHandlerComponent.h"
+#include "Sensors/AGX_CameraCMOSSensor.h"
+#include "Sensors/AGX_CameraLensSingleElement.h"
 #include "Sensors/AGX_LidarModelParameters.h"
+#include "Sensors/AGX_LensDistortionBrownConrady.h"
 #include "Sensors/AGX_SensorComponentBase.h"
 #include "Shapes/AGX_ShapeComponent.h"
 #include "Terrain/AGX_ShovelComponent.h"
@@ -175,6 +178,15 @@ namespace AGX_ImporterToEditor_helpers
 
 		if constexpr (std::is_same_v<T, UAGX_LidarModelParameters>)
 			return FAGX_ImportUtilities::GetImportLidarModelParametersDirectoryName();
+
+		if constexpr (std::is_same_v<T, UAGX_CameraPhotodetectorBase>)
+			return FAGX_ImportUtilities::GetImportCameraDirectoryName();
+
+		if constexpr (std::is_same_v<T, UAGX_CameraLensBase>)
+			return FAGX_ImportUtilities::GetImportCameraDirectoryName();
+
+		if constexpr (std::is_same_v<T, UAGX_LensDistortionBase>)
+			return FAGX_ImportUtilities::GetImportCameraDirectoryName();
 
 		if constexpr (std::is_same_v<T, UAGX_SteeringParameters>)
 			return FAGX_ImportUtilities::GetImportSteeringParametersDirectoryName();
@@ -721,6 +733,14 @@ namespace AGX_ImporterToEditor_helpers
 				RootDirectory,
 				FAGX_ImportUtilities::GetImportLidarModelParametersDirectoryName())));
 
+		const FString CameraDirectory =
+			FPaths::Combine(RootDirectory, FAGX_ImportUtilities::GetImportCameraDirectoryName());
+		CollectForRemoval(
+			FAGX_EditorUtilities::FindAssets<UAGX_CameraPhotodetectorBase>(CameraDirectory));
+		CollectForRemoval(FAGX_EditorUtilities::FindAssets<UAGX_CameraLensBase>(CameraDirectory));
+		CollectForRemoval(
+			FAGX_EditorUtilities::FindAssets<UAGX_LensDistortionBase>(CameraDirectory));
+
 		CollectForRemoval(FAGX_EditorUtilities::FindAssets<UAGX_SteeringParameters>(FPaths::Combine(
 			RootDirectory, FAGX_ImportUtilities::GetImportSteeringParametersDirectoryName())));
 
@@ -844,6 +864,22 @@ namespace AGX_ImporterToEditor_helpers
 		for (const auto& [Guid, Lmp] : Context->LidarModelParameters)
 		{
 			WriteAssetToDisk(RootDir, LidarModelParametersAssetType, *Lmp, *Context);
+		}
+
+		const FString CameraAssetType = FAGX_ImportUtilities::GetImportCameraDirectoryName();
+		for (const auto& [Guid, LensDistortion] : Context->LensDistortions)
+		{
+			WriteAssetToDisk(RootDir, CameraAssetType, *LensDistortion, *Context);
+		}
+
+		for (const auto& [Guid, Lens] : Context->CameraLenses)
+		{
+			WriteAssetToDisk(RootDir, CameraAssetType, *Lens, *Context);
+		}
+
+		for (const auto& [Guid, CMOSSensor] : Context->CameraPhotodetectors)
+		{
+			WriteAssetToDisk(RootDir, CameraAssetType, *CMOSSensor, *Context);
 		}
 
 		const FString SteeringParametersAssetType =
@@ -1037,6 +1073,15 @@ namespace AGX_ImporterToEditor_helpers
 			DestroyIfOwnedByContextOuter(Obj);
 
 		for (auto& [Unused, Obj] : Context.LidarModelParameters)
+			DestroyIfOwnedByContextOuter(Obj);
+
+		for (auto& [Unused, Obj] : Context.LensDistortions)
+			DestroyIfOwnedByContextOuter(Obj);
+
+		for (auto& [Unused, Obj] : Context.CameraLenses)
+			DestroyIfOwnedByContextOuter(Obj);
+
+		for (auto& [Unused, Obj] : Context.CameraPhotodetectors)
 			DestroyIfOwnedByContextOuter(Obj);
 
 		for (auto& [Unused, Obj] : Context.SteeringParameters)
@@ -1585,6 +1630,30 @@ EAGX_ImportResult FAGX_ImporterToEditor::UpdateAssets(
 	for (const auto& [Guid, Lmp] : Context.LidarModelParameters)
 	{
 		const auto A = UpdateOrCreateAsset(*Lmp, Context);
+		AGX_CHECK(A != nullptr);
+		if (A == nullptr)
+			Result |= EAGX_ImportResult::RecoverableErrorsOccured;
+	}
+
+	for (const auto& [Guid, LensDistortion] : Context.LensDistortions)
+	{
+		const auto A = UpdateOrCreateAsset(*LensDistortion, Context);
+		AGX_CHECK(A != nullptr);
+		if (A == nullptr)
+			Result |= EAGX_ImportResult::RecoverableErrorsOccured;
+	}
+
+	for (const auto& [Guid, Lens] : Context.CameraLenses)
+	{
+		const auto A = UpdateOrCreateAsset(*Lens, Context);
+		AGX_CHECK(A != nullptr);
+		if (A == nullptr)
+			Result |= EAGX_ImportResult::RecoverableErrorsOccured;
+	}
+
+	for (const auto& [Guid, CMOSSensor] : Context.CameraPhotodetectors)
+	{
+		const auto A = UpdateOrCreateAsset(*CMOSSensor, Context);
 		AGX_CHECK(A != nullptr);
 		if (A == nullptr)
 			Result |= EAGX_ImportResult::RecoverableErrorsOccured;
