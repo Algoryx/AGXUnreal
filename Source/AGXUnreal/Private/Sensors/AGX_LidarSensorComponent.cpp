@@ -516,7 +516,7 @@ void UAGX_LidarSensorComponent::CopyFrom(const FSensorBarrier& Barrier, FAGX_Imp
 		return; // We are done.
 
 	ModelParameters = AGX_LidarSensorComponent_helpers::CreateModelParameters(
-		*this, LidarBarrier, *Context, ImportedModel);
+		LidarBarrier, *Context, ImportedModel);
 }
 
 void UAGX_LidarSensorComponent::BeginPlay()
