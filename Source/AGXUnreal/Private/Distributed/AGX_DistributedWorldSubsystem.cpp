@@ -78,9 +78,9 @@ void UAGX_DistributedWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 				this, &ThisClass::HandleSpawnEntityEvent));
 		Barrier.SetRemoveEntityCallback(
 			FAGXDistributedRemoveEntityCallback::CreateUObject(this, &ThisClass::RemoveEntity));
-		Barrier.SetSimulationControlCallback(
-			FAGXDistributedSimulationControlCallback::CreateUObject(
-				this, &ThisClass::HandleSimulationControlMessage));
+		Barrier.SetControlCommandCallback(
+			FAGXDistributedControlCommandCallback::CreateUObject(
+				this, &ThisClass::HandleControlCommand));
 		Barrier.SetApplySignalCallback(
 			FAGXDistributedApplySignalCallback::CreateUObject(
 				this, &ThisClass::ApplyControlSignal));
@@ -330,12 +330,20 @@ bool UAGX_DistributedWorldSubsystem::IsConnected() const
 	return Barrier.IsReady();
 }
 
-void UAGX_DistributedWorldSubsystem::HandleSimulationControlMessage(bool bStart)
+void UAGX_DistributedWorldSubsystem::HandleControlCommand(EAGXDistributedControlCommand Command)
 {
 	check(IsInGameThread());
 	if (bShutdownRequested)
 		return;
 
+	if (Command == EAGXDistributedControlCommand::Shutdown)
+	{
+		UE_LOG(LogAGX, Log, TEXT("AGX Distributed requested client shutdown."));
+		ShutdownClient();
+		return;
+	}
+
+	const bool bStart = Command == EAGXDistributedControlCommand::Start;
 	bSimulationRunning = bStart;
 	Barrier.SetEnableSimulationSyncronizer(bStart);
 	UE_LOG(
@@ -443,10 +451,6 @@ void UAGX_DistributedWorldSubsystem::HandleEvent(const FAGXDistributedEvent& Eve
 					: TEXT("simulation authority"),
 				Event.EntityId, Event.bAccepted ? TEXT("accepted") : TEXT("rejected"),
 				*Event.Message);
-			break;
-		case EAGXDistributedEventType::ShutdownRequested:
-			UE_LOG(LogAGX, Log, TEXT("AGX Distributed requested client shutdown."));
-			ShutdownClient();
 			break;
 	}
 }

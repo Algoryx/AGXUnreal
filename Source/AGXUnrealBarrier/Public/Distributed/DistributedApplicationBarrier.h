@@ -24,14 +24,13 @@ enum class EAGXDistributedEventType : uint8
 	SpawnRequestResult,
 	AssetRegistrationResult,
 	PossessionResult,
-	SimulationAuthorityResult,
-	ShutdownRequested
+	SimulationAuthorityResult
 };
 
 /** A copy of an AGX Distributed event that is safe to pass to the Unreal-facing module. */
 struct AGXUNREALBARRIER_API FAGXDistributedEvent
 {
-	EAGXDistributedEventType Type {EAGXDistributedEventType::ShutdownRequested};
+	EAGXDistributedEventType Type {EAGXDistributedEventType::ReleaseInterestResult};
 	uint64 EntityId {MAX_uint64};
 	uint64 AssetId {MAX_uint64};
 	FString AssetPath;
@@ -59,8 +58,16 @@ DECLARE_DELEGATE_RetVal_OneParam(
 /** Invoked by Poll on the game thread with the removed entity's ID. */
 DECLARE_DELEGATE_OneParam(FAGXDistributedRemoveEntityCallback, uint64);
 
-/** Invoked synchronously on the game thread for simulation start (true) or pause/stop (false). */
-DECLARE_DELEGATE_OneParam(FAGXDistributedSimulationControlCallback, bool);
+enum class EAGXDistributedControlCommand : uint8
+{
+	Start,
+	Pause,
+	Stop,
+	Shutdown
+};
+
+/** Invoked by Poll on the game thread, outside the simulation step. */
+DECLARE_DELEGATE_OneParam(FAGXDistributedControlCommandCallback, EAGXDistributedControlCommand);
 
 /** Invoked synchronously on the game thread. Values retain OpenPLX units and coordinates. */
 DECLARE_DELEGATE_ThreeParams(
@@ -84,7 +91,7 @@ public:
 	void SetStartCompletedCallback(FAGXDistributedStartCompletedCallback Callback);
 	void SetSpawnEntityCallback(FAGXDistributedSpawnEntityCallback Callback);
 	void SetRemoveEntityCallback(FAGXDistributedRemoveEntityCallback Callback);
-	void SetSimulationControlCallback(FAGXDistributedSimulationControlCallback Callback);
+	void SetControlCommandCallback(FAGXDistributedControlCommandCallback Callback);
 	void SetApplySignalCallback(FAGXDistributedApplySignalCallback Callback);
 	/** Start asynchronous connection and world loading from the game thread. */
 	void StartAndLoad(const FString& NodeIdentity = FString(), int32 StartTimeout = 60);

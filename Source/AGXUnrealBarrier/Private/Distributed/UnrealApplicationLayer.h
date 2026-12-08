@@ -13,7 +13,6 @@
 // Standard library includes.
 #include <cstdint>
 #include <future>
-#include <memory>
 #include <string>
 #include <vector>
 
@@ -30,19 +29,16 @@
 #include <agxDistributed/SignalValue.h>
 #include <EndAGXIncludes.h>
 
-struct FEventQueue;
-
 class FUnrealApplicationLayer : public agxDistributed::AgxApplicationLayer
 {
 public:
 	FUnrealApplicationLayer(
-		agxSDK::Simulation& Simulation, const agxDistributed::Node::Config& Config,
-		std::shared_ptr<FEventQueue> InEvents);
+		agxSDK::Simulation& Simulation, const agxDistributed::Node::Config& Config);
 
 	void SetStartCompletedCallback(FAGXDistributedStartCompletedCallback Callback);
 	void SetSpawnEntityCallback(FAGXDistributedSpawnEntityCallback Callback);
 	void SetRemoveEntityCallback(FAGXDistributedRemoveEntityCallback Callback);
-	void SetSimulationControlCallback(FAGXDistributedSimulationControlCallback Callback);
+	void SetControlCommandCallback(FAGXDistributedControlCommandCallback Callback);
 	void SetApplySignalCallback(FAGXDistributedApplySignalCallback Callback);
 
 	void StartAndLoad(const FString& NodeIdentity = FString(), int32 StartTimeout = 60);
@@ -74,8 +70,7 @@ public:
 		agxDistributed::EntityUpdateKind Kind) override;
 
 protected:
-	void onSimulationControlMessage(bool bStart) override;
-	void onShutdownControlMessage() override;
+	void applyControlCommand(agxDistributed::ControlCommand Command) override;
 	void removeEntity(agxDistributed::EntityId EntityId) override;
 	void instantiateAsset(
 		agxDistributed::EntityId EntityId, agxDistributed::AssetId AssetId,
@@ -89,7 +84,6 @@ private:
 	FAGXDistributedStartCompletedCallback StartCompletedCallback;
 	FAGXDistributedSpawnEntityCallback SpawnEntityCallback;
 	FAGXDistributedRemoveEntityCallback RemoveEntityCallback;
-	FAGXDistributedSimulationControlCallback SimulationControlCallback;
+	FAGXDistributedControlCommandCallback ControlCommandCallback;
 	FAGXDistributedApplySignalCallback ApplySignalCallback;
-	std::shared_ptr<FEventQueue> Events;
 };

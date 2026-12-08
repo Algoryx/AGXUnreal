@@ -7,7 +7,6 @@
 #include "BarrierOnly/AGXRefs.h"
 #include "BarrierOnly/AGXTypeConversions.h"
 #include "Distributed/DistributedBodyState.h"
-#include "Distributed/DistributedEventQueue.h"
 
 // Unreal Engine includes.
 #include "Misc/ScopeExit.h"
@@ -31,10 +30,8 @@
 #include <EndAGXIncludes.h>
 
 FUnrealApplicationLayer::FUnrealApplicationLayer(
-	agxSDK::Simulation& Simulation, const agxDistributed::Node::Config& Config,
-	std::shared_ptr<FEventQueue> InEvents)
+	agxSDK::Simulation& Simulation, const agxDistributed::Node::Config& Config)
 	: agxDistributed::AgxApplicationLayer(Simulation, Config, /*enableSyncronizer*/ false)
-	, Events(std::move(InEvents))
 {
 }
 
@@ -57,11 +54,11 @@ void FUnrealApplicationLayer::SetRemoveEntityCallback(FAGXDistributedRemoveEntit
 	RemoveEntityCallback = MoveTemp(Callback);
 }
 
-void FUnrealApplicationLayer::SetSimulationControlCallback(
-	FAGXDistributedSimulationControlCallback Callback)
+void FUnrealApplicationLayer::SetControlCommandCallback(
+	FAGXDistributedControlCommandCallback Callback)
 {
 	check(IsInGameThread());
-	SimulationControlCallback = MoveTemp(Callback);
+	ControlCommandCallback = MoveTemp(Callback);
 }
 
 void FUnrealApplicationLayer::SetApplySignalCallback(FAGXDistributedApplySignalCallback Callback)
@@ -231,18 +228,28 @@ void FUnrealApplicationLayer::serializeEntity(
 	setAssetDataBlock(Data, AGX_DistributedBodyState::RigidBodyBlockId, Bytes.data(), Bytes.size());
 }
 
-void FUnrealApplicationLayer::onSimulationControlMessage(bool bStart)
+void FUnrealApplicationLayer::applyControlCommand(agxDistributed::ControlCommand Command)
 {
 	check(IsInGameThread());
-	SimulationControlCallback.ExecuteIfBound(bStart);
-}
 
-void FUnrealApplicationLayer::onShutdownControlMessage()
-{
-	// Defer teardown until native control-message processing has returned.
-	FAGXDistributedEvent Event;
-	Event.Type = EAGXDistributedEventType::ShutdownRequested;
-	Events->Push(MoveTemp(Event));
+	// Shutdown unbinds the stored delegate while the callback is running.
+	const auto Callback = ControlCommandCallback;
+	using agxDistributed::ControlCommand;
+	switch (Command)
+	{
+		case ControlCommand::START:
+			Callback.ExecuteIfBound(EAGXDistributedControlCommand::Start);
+			break;
+		case ControlCommand::PAUSE:
+			Callback.ExecuteIfBound(EAGXDistributedControlCommand::Pause);
+			break;
+		case ControlCommand::STOP:
+			Callback.ExecuteIfBound(EAGXDistributedControlCommand::Stop);
+			break;
+		case ControlCommand::SHUTDOWN:
+			Callback.ExecuteIfBound(EAGXDistributedControlCommand::Shutdown);
+			break;
+	}
 }
 
 void FUnrealApplicationLayer::removeEntity(agxDistributed::EntityId EntityId)

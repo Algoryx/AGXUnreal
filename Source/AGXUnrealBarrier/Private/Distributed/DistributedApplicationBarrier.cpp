@@ -175,7 +175,7 @@ struct FDistributedApplicationBarrier::FImpl
 	};
 
 	agx::ref_ptr<FUnrealApplicationLayer> Native;
-	std::shared_ptr<FEventQueue> Events {std::make_shared<FEventQueue>()};
+	FEventQueue Events;
 	std::vector<FPendingSpawn> Spawns;
 	std::vector<FRegisteringAsset> RegisteringAssets;
 	std::vector<FPendingRegistration> Registrations;
@@ -217,8 +217,7 @@ bool FDistributedApplicationBarrier::Initialize(
 			Config.addSetting(std::string("scouting/multicast/enabled"), std::string("false"));
 		}
 
-		Impl->Native =
-			new FUnrealApplicationLayer(*Simulation.GetNative()->Native, Config, Impl->Events);
+		Impl->Native = new FUnrealApplicationLayer(*Simulation.GetNative()->Native, Config);
 		return true;
 	}
 	catch (const std::exception& Error)
@@ -254,12 +253,12 @@ void FDistributedApplicationBarrier::SetRemoveEntityCallback(
 		Impl->Native->SetRemoveEntityCallback(MoveTemp(Callback));
 }
 
-void FDistributedApplicationBarrier::SetSimulationControlCallback(
-	FAGXDistributedSimulationControlCallback Callback)
+void FDistributedApplicationBarrier::SetControlCommandCallback(
+	FAGXDistributedControlCommandCallback Callback)
 {
 	check(IsInGameThread());
 	if (Impl->Native != nullptr)
-		Impl->Native->SetSimulationControlCallback(MoveTemp(Callback));
+		Impl->Native->SetControlCommandCallback(MoveTemp(Callback));
 }
 
 void FDistributedApplicationBarrier::SetApplySignalCallback(
@@ -302,7 +301,6 @@ void FDistributedApplicationBarrier::TriggerAllProcessing()
 	Impl->Native->triggerSimulationAuthorityProcessing();
 	Impl->Native->triggerStaleDataProcessing();
 	Impl->Native->triggerSignalProcessing();
-	Impl->Native->triggerControlMessageProcessing();
 }
 
 void FDistributedApplicationBarrier::Poll(TArray<FAGXDistributedEvent>& OutEvents)
@@ -335,7 +333,7 @@ void FDistributedApplicationBarrier::Poll(TArray<FAGXDistributedEvent>& OutEvent
 		{
 			Event.Message = UTF8_TO_TCHAR(Error.what());
 		}
-		Impl->Events->Push(MoveTemp(Event));
+		Impl->Events.Push(MoveTemp(Event));
 		It = Impl->Registrations.erase(It);
 	}
 	for (auto It = Impl->LegacySpawns.begin(); It != Impl->LegacySpawns.end();)
@@ -364,7 +362,7 @@ void FDistributedApplicationBarrier::Poll(TArray<FAGXDistributedEvent>& OutEvent
 			Event.Type = EAGXDistributedEventType::SpawnRequestResult;
 			Event.AssetPath = It->Path;
 			Event.Message = UTF8_TO_TCHAR(Error.what());
-			Impl->Events->Push(MoveTemp(Event));
+			Impl->Events.Push(MoveTemp(Event));
 		}
 		It = Impl->LegacySpawns.erase(It);
 	}
@@ -395,7 +393,7 @@ void FDistributedApplicationBarrier::Poll(TArray<FAGXDistributedEvent>& OutEvent
 		{
 			Event.Message = FString(UTF8_TO_TCHAR(Error.what()));
 		}
-		Impl->Events->Push(MoveTemp(Event));
+		Impl->Events.Push(MoveTemp(Event));
 		It = Impl->Spawns.erase(It);
 	}
 
@@ -425,7 +423,7 @@ void FDistributedApplicationBarrier::Poll(TArray<FAGXDistributedEvent>& OutEvent
 			{
 				Event.Message = FString(UTF8_TO_TCHAR(Error.what()));
 			}
-			Impl->Events->Push(MoveTemp(Event));
+			Impl->Events.Push(MoveTemp(Event));
 			It = Pending.erase(It);
 		}
 	};
@@ -447,17 +445,18 @@ void FDistributedApplicationBarrier::Poll(TArray<FAGXDistributedEvent>& OutEvent
 		{
 			Event.Message = UTF8_TO_TCHAR(Error.what());
 		}
-		Impl->Events->Push(MoveTemp(Event));
+		Impl->Events.Push(MoveTemp(Event));
 		It = Impl->Releases.erase(It);
 	}
 	PollAssignments(Impl->Possessions, EAGXDistributedEventType::PossessionResult);
 	PollAssignments(Impl->Authorities, EAGXDistributedEventType::SimulationAuthorityResult);
-	Impl->Events->Drain(OutEvents);
+	Impl->Events.Drain(OutEvents);
 
-	// Actor teardown runs outside the simulation step. Keep the native layer alive if
-	// a removal callback shuts down the barrier while the batch is being processed.
+	// Teardown runs outside the simulation step and can release the barrier's native reference.
 	const auto Native = Impl->Native;
 	Native->triggerRemovedEntitiesProcessing();
+	if (Native->IsReady())
+		Native->triggerControlMessageProcessing();
 }
 
 bool FDistributedApplicationBarrier::IsReady() const
@@ -500,7 +499,7 @@ bool FDistributedApplicationBarrier::RegisterAsset(
 		Event.RequestId = RequestId;
 		Event.AssetPath = Path;
 		Event.Message = UTF8_TO_TCHAR(Error.what());
-		Impl->Events->Push(MoveTemp(Event));
+		Impl->Events.Push(MoveTemp(Event));
 	}
 	return true;
 }
@@ -740,7 +739,7 @@ void FDistributedApplicationBarrier::Shutdown()
 	{
 		Impl->Native->SetSpawnEntityCallback(FAGXDistributedSpawnEntityCallback());
 		Impl->Native->SetRemoveEntityCallback(FAGXDistributedRemoveEntityCallback());
-		Impl->Native->SetSimulationControlCallback(FAGXDistributedSimulationControlCallback());
+		Impl->Native->SetControlCommandCallback(FAGXDistributedControlCommandCallback());
 		Impl->Native->SetApplySignalCallback(FAGXDistributedApplySignalCallback());
 		Impl->Native->Shutdown();
 		Impl->Native = nullptr;
@@ -997,33 +996,44 @@ bool FTestUtilities::TestDistributedControlMessages(FString& OutError)
 			PublisherConfig.insert_json5("scouting/multicast/enabled", "false");
 			auto Publisher = zenoh::Session::open(std::move(PublisherConfig));
 			FDistributedApplicationBarrier Client, LateClient;
-			TArray<bool> Commands, LateCommands;
+			using ECommand = EAGXDistributedControlCommand;
+			TArray<ECommand> Commands, LateCommands;
 			TArray<FAGXDistributedEvent> Events, LateEvents;
-			bool bProcessing = false;
+			bool bPolling = false;
+			auto BindCommands =
+				[&](FDistributedApplicationBarrier& Barrier, TArray<ECommand>& Received)
+			{
+				Barrier.SetControlCommandCallback(
+					FAGXDistributedControlCommandCallback::CreateLambda(
+						[&Barrier, &Received, &bPolling, &Require](ECommand Command)
+						{
+							Require(
+								IsInGameThread() && bPolling,
+								"Control command was not delivered during game-thread Poll");
+							Received.Add(Command);
+							if (Command == ECommand::Shutdown)
+							{
+								Require(Barrier.IsReady(), "Shutdown command ran after teardown");
+								Barrier.Shutdown();
+							}
+						}));
+			};
 			Require(
 				Client.Initialize(Simulation, TEXT("tcp/127.0.0.1:17590")),
 				"Control test client initialization failed");
-			Client.SetSimulationControlCallback(
-				FAGXDistributedSimulationControlCallback::CreateLambda(
-					[&](bool bStart)
-					{
-						Require(
-							IsInGameThread() && bProcessing,
-							"Simulation command was not delivered synchronously");
-						Commands.Add(bStart);
-					}));
+			BindCommands(Client, Commands);
 			Client.StartAndLoad(FString(), 5);
 			auto WaitFor = [&](auto Predicate)
 			{
 				const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
 				while (std::chrono::steady_clock::now() < Deadline)
 				{
-					bProcessing = true;
 					Client.TriggerAllProcessing();
 					LateClient.TriggerAllProcessing();
-					bProcessing = false;
+					bPolling = true;
 					Client.Poll(Events);
 					LateClient.Poll(LateEvents);
+					bPolling = false;
 					if (Predicate())
 						return;
 					FPlatformProcess::Sleep(0.005f);
@@ -1032,50 +1042,46 @@ bool FTestUtilities::TestDistributedControlMessages(FString& OutError)
 					"Timed out waiting for distributed controls without a physics step");
 			};
 			WaitFor([&] { return Client.IsReady(); });
-			auto Command = [&](const char* Action, bool bExpected)
+			auto Command = [&](const char* Action, ECommand Expected)
 			{
 				const int32 Previous = Commands.Num();
 				Publisher.put(zenoh::KeyExpr("control/simulation"), zenoh::Bytes(Action));
 				WaitFor([&] { return Commands.Num() > Previous; });
-				Require(Commands.Last() == bExpected, "Simulation command value differs");
+				Require(Commands.Last() == Expected, "Simulation command value differs");
 			};
-			Command("START", true);
-			Command("STOP", false);
-			Command("START", true);
-			Command("PAUSE", false);
-			Command("START", true);
+			Command("START", ECommand::Start);
+			Command("STOP", ECommand::Stop);
+			Command("START", ECommand::Start);
+			Command("PAUSE", ECommand::Pause);
+			Command("START", ECommand::Start);
 			Require(
 				LateClient.Initialize(Simulation, TEXT("tcp/127.0.0.1:17590")),
 				"Late control client initialization failed");
-			LateClient.SetSimulationControlCallback(
-				FAGXDistributedSimulationControlCallback::CreateLambda(
-					[&](bool bStart)
-					{
-						Require(
-							IsInGameThread() && bProcessing,
-							"Late simulation command was not delivered synchronously");
-						LateCommands.Add(bStart);
-					}));
+			BindCommands(LateClient, LateCommands);
 			LateClient.StartAndLoad(FString(), 5);
 			WaitFor(
 				[&]
-				{ return LateClient.IsReady() && !LateCommands.IsEmpty() && LateCommands.Last(); });
+				{
+					return LateClient.IsReady() && !LateCommands.IsEmpty() &&
+						   LateCommands.Last() == ECommand::Start;
+				});
 			const int32 PreviousLate = LateCommands.Num();
-			Command("STOP", false);
-			WaitFor([&] { return LateCommands.Num() > PreviousLate && !LateCommands.Last(); });
+			Command("STOP", ECommand::Stop);
+			WaitFor(
+				[&]
+				{
+					return LateCommands.Num() > PreviousLate &&
+						   LateCommands.Last() == ECommand::Stop;
+				});
 			Publisher.put(zenoh::KeyExpr("control/shutdown"), zenoh::Bytes(""));
-			auto HasShutdown = [](const TArray<FAGXDistributedEvent>& Pending)
-			{
-				return Pending.ContainsByPredicate(
-					[](const auto& Event)
-					{ return Event.Type == EAGXDistributedEventType::ShutdownRequested; });
-			};
-			WaitFor([&] { return HasShutdown(Events) && HasShutdown(LateEvents); });
+			WaitFor(
+				[&]
+				{
+					return Commands.Last() == ECommand::Shutdown &&
+						   LateCommands.Last() == ECommand::Shutdown;
+				});
 			Require(
-				Client.IsReady() && LateClient.IsReady(),
-				"Shutdown callback performed immediate teardown");
-			Client.Shutdown();
-			LateClient.Shutdown();
+				!Client.IsReady() && !LateClient.IsReady(), "Shutdown callback did not tear down");
 			Require(
 				Simulation.GetTimeStamp() == InitialTime,
 				"Control test unexpectedly advanced physics time");

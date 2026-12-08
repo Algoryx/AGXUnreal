@@ -186,7 +186,7 @@ private:
 	void HandleStartCompleted(bool bSucceeded, const FString& Message);
 	void HandleEvent(const FAGXDistributedEvent& Event);
 	void RemoveEntity(uint64 EntityId);
-	void HandleSimulationControlMessage(bool bStart);
+	void HandleControlCommand(EAGXDistributedControlCommand Command);
 	FAGXDistributedSpawnEntityResult HandleSpawnEntityEvent(const FAGXDistributedEvent& Event);
 	FAGXDistributedSpawnEntityResult CollectSpawnedEntityObjects(uint64 EntityId, AActor& Actor);
 	void ApplyControlSignal(
