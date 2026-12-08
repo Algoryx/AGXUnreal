@@ -3,6 +3,7 @@
 #include "AGX_EditorStyle.h"
 
 // Unreal Engine includes.
+#include "Brushes/SlateImageBrush.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Runtime/Projects/Public/Interfaces/IPluginManager.h"
 #include "Runtime/SlateCore/Public/Styling/SlateStyle.h"
@@ -82,6 +83,18 @@ namespace
 	const FVector2D IconSize40(40.0f, 40.0f);
 	const FVector2D IconSize64(64.0f, 64.0f);
 	const FVector2D IconSize128(128.0f, 128.0f);
+
+	void RegisterAssetIcons(
+		FSlateStyleSet& Style, const TCHAR* ClassName, const TCHAR* RelativePath)
+	{
+		const FString ImagePath = Style.RootToContentDir(RelativePath, TEXT(".png"));
+		Style.Set(
+			*FString::Printf(TEXT("ClassIcon.%s"), ClassName),
+			new FSlateImageBrush(ImagePath, IconSize16));
+		Style.Set(
+			*FString::Printf(TEXT("ClassThumbnail.%s"), ClassName),
+			new FSlateImageBrush(ImagePath, IconSize128));
+	}
 }
 
 TSharedRef<class FSlateStyleSet> FAGX_EditorStyle::Create()
@@ -300,70 +313,51 @@ TSharedRef<class FSlateStyleSet> FAGX_EditorStyle::Create()
 
 	////////////////////////
 
-	// Thumbnails (assets etc).
-	Style->Set(
-		"ClassThumbnail.AGX_CableProperties",
-		new IMAGE_BRUSH("Thumbnails/cable_properties_128x128", IconSize128));
-	Style->Set(
-		"ClassThumbnail.AGX_CameraCMOSSensor",
-		new IMAGE_BRUSH("Thumbnails/camera_cmos_sensor_128x128", IconSize128));
-	Style->Set(
-		"ClassThumbnail.AGX_CameraLensSingleElement",
-		new IMAGE_BRUSH("Thumbnails/camera_lens_128x128", IconSize128));
-	Style->Set(
-		"ClassThumbnail.AGX_ConstraintMergeSplitThresholds",
-		new IMAGE_BRUSH("Thumbnails/constraint_mergesplit_128x128", IconSize128));
-	Style->Set(
-		"ClassThumbnail.AGX_ContactMaterial",
-		new IMAGE_BRUSH("Thumbnails/contact_material_128x128", IconSize128));
-	Style->Set(
-		"ClassThumbnail.AGX_LensDistortionBrownConrady",
-		new IMAGE_BRUSH("Thumbnails/camera_lens_distortion_128x128", IconSize128));
-	Style->Set(
-		"ClassThumbnail.AGX_LidarAmbientMaterial",
-		new IMAGE_BRUSH("Thumbnails/lidar_material_128x128", IconSize128));
-	Style->Set(
-		"ClassThumbnail.AGX_LidarModelParameters",
-		new IMAGE_BRUSH("Thumbnails/lidar_128x128", IconSize128));
-	Style->Set(
-		"ClassThumbnail.AGX_LidarSurfaceMaterial",
-		new IMAGE_BRUSH("Thumbnails/lidar_material_128x128", IconSize128));
-	Style->Set(
-		"ClassThumbnail.AGX_PlayRecord",
-		new IMAGE_BRUSH("Thumbnails/play_record_128x128", IconSize128));
-	Style->Set(
-		"ClassThumbnail.AGX_ShapeContactMergeSplitThresholds",
-		new IMAGE_BRUSH("Thumbnails/shape_contact_mergesplit_128x128", IconSize128));
-	Style->Set(
-		"ClassThumbnail.AGX_ShapeMaterial",
-		new IMAGE_BRUSH("Thumbnails/shape_material_128x128", IconSize128));
-	Style->Set(
-		"ClassThumbnail.AGX_ShovelProperties",
-		new IMAGE_BRUSH("Thumbnails/shovel_properties_128x128", IconSize128));
-	Style->Set(
-		"ClassThumbnail.AGX_SteeringParameters",
-		new IMAGE_BRUSH("Thumbnails/steering_128x128", IconSize128));
-	Style->Set(
-		"ClassThumbnail.AGX_TerrainMaterial",
-		new IMAGE_BRUSH("Thumbnails/terrain_material_128x128", IconSize128));
-	Style->Set(
-		"ClassThumbnail.AGX_TerrainProperties",
-		new IMAGE_BRUSH("Thumbnails/terrain_properties_128x128", IconSize128));
-	Style->Set(
-		"ClassThumbnail.AGX_TerrainWheelSettings",
-		new IMAGE_BRUSH("Thumbnails/terrainwheel_settings_128x128", IconSize128));
-	Style->Set(
-		"ClassThumbnail.AGX_TerrainWheelDeformationProperties",
-		new IMAGE_BRUSH("Thumbnails/terrainwheel_settings_128x128", IconSize128));
-	Style->Set(
-		"ClassThumbnail.AGX_TrackInternalMergeProperties",
-		new IMAGE_BRUSH("Thumbnails/track_internal_merge_properties_128x128", IconSize128));
-	Style->Set(
-		"ClassThumbnail.AGX_TrackProperties",
-		new IMAGE_BRUSH("Thumbnails/track_properties_128x128", IconSize128));
-	Style->Set(
-		"ClassThumbnail.AGX_WireMergeSplitThresholds",
-		new IMAGE_BRUSH("Thumbnails/wire_mergesplit_128x128", IconSize128));
+	// Asset icons and thumbnails.
+	RegisterAssetIcons(
+		*Style, TEXT("AGX_CableProperties"), TEXT("Thumbnails/cable_properties_128x128"));
+	RegisterAssetIcons(
+		*Style, TEXT("AGX_CameraCMOSSensor"), TEXT("Thumbnails/camera_cmos_sensor_128x128"));
+	RegisterAssetIcons(
+		*Style, TEXT("AGX_CameraLensSingleElement"), TEXT("Thumbnails/camera_lens_128x128"));
+	RegisterAssetIcons(
+		*Style, TEXT("AGX_ConstraintMergeSplitThresholds"),
+		TEXT("Thumbnails/constraint_mergesplit_128x128"));
+	RegisterAssetIcons(
+		*Style, TEXT("AGX_ContactMaterial"), TEXT("Thumbnails/contact_material_128x128"));
+	RegisterAssetIcons(
+		*Style, TEXT("AGX_LensDistortionBrownConrady"),
+		TEXT("Thumbnails/camera_lens_distortion_128x128"));
+	RegisterAssetIcons(
+		*Style, TEXT("AGX_LidarAmbientMaterial"), TEXT("Thumbnails/lidar_material_128x128"));
+	RegisterAssetIcons(*Style, TEXT("AGX_LidarModelParameters"), TEXT("Thumbnails/lidar_128x128"));
+	RegisterAssetIcons(
+		*Style, TEXT("AGX_LidarSurfaceMaterial"), TEXT("Thumbnails/lidar_material_128x128"));
+	RegisterAssetIcons(*Style, TEXT("AGX_PlayRecord"), TEXT("Thumbnails/play_record_128x128"));
+	RegisterAssetIcons(
+		*Style, TEXT("AGX_ShapeContactMergeSplitThresholds"),
+		TEXT("Thumbnails/shape_contact_mergesplit_128x128"));
+	RegisterAssetIcons(
+		*Style, TEXT("AGX_ShapeMaterial"), TEXT("Thumbnails/shape_material_128x128"));
+	RegisterAssetIcons(
+		*Style, TEXT("AGX_ShovelProperties"), TEXT("Thumbnails/shovel_properties_128x128"));
+	RegisterAssetIcons(*Style, TEXT("AGX_SteeringParameters"), TEXT("Thumbnails/steering_128x128"));
+	RegisterAssetIcons(
+		*Style, TEXT("AGX_TerrainMaterial"), TEXT("Thumbnails/terrain_material_128x128"));
+	RegisterAssetIcons(
+		*Style, TEXT("AGX_TerrainProperties"), TEXT("Thumbnails/terrain_properties_128x128"));
+	RegisterAssetIcons(
+		*Style, TEXT("AGX_TerrainWheelSettings"), TEXT("Thumbnails/terrainwheel_settings_128x128"));
+	RegisterAssetIcons(
+		*Style, TEXT("AGX_TerrainWheelDeformationProperties"),
+		TEXT("Thumbnails/terrainwheel_settings_128x128"));
+	RegisterAssetIcons(
+		*Style, TEXT("AGX_TrackInternalMergeProperties"),
+		TEXT("Thumbnails/track_internal_merge_properties_128x128"));
+	RegisterAssetIcons(
+		*Style, TEXT("AGX_TrackProperties"), TEXT("Thumbnails/track_properties_128x128"));
+	RegisterAssetIcons(
+		*Style, TEXT("AGX_WireMergeSplitThresholds"), TEXT("Thumbnails/wire_mergesplit_128x128"));
 
 	return Style;
 };
