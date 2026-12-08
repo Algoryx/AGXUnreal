@@ -42,7 +42,8 @@ public:
 	/**
 	 * Terrain Wheel Settings used by this Terrain Wheel.
 	 */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "AGX Terrain Wheel")
+	UPROPERTY(
+		EditAnywhere, BlueprintReadOnly, Category = "AGX Terrain Wheel", Meta = (ExposeOnSpawn))
 	UAGX_TerrainWheelSettings* TerrainWheelSettings {nullptr};
 
 	/**
@@ -56,7 +57,8 @@ public:
 	 * Terrain Wheel Deformation Properties used by this Terrain Wheel.
 	 * If left unspecified, default Terrain Wheel Deformation Properties are used.
 	 */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "AGX Terrain Wheel")
+	UPROPERTY(
+		EditAnywhere, BlueprintReadOnly, Category = "AGX Terrain Wheel", Meta = (ExposeOnSpawn))
 	UAGX_TerrainWheelDeformationProperties* TerrainWheelDeformationProperties {nullptr};
 
 	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel")
