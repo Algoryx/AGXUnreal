@@ -4,10 +4,16 @@
 
 // AGX Dynamics for Unreal includes.
 #include "AGX_LogCategory.h"
+#include "AGX_RigidBodyComponent.h"
 #include "AgxAutomationCommon.h"
 #include "Import/AGX_ImporterToEditor.h"
 #include "Import/AGX_ImportSettings.h"
 #include "Import/AGX_ModelSourceComponent.h"
+#include "Sensors/AGX_CameraCMOSSensor.h"
+#include "Sensors/AGX_CameraLensSingleElement.h"
+#include "Sensors/AGX_CameraSensorComponent.h"
+#include "Sensors/AGX_IMUSensorComponent.h"
+#include "Sensors/AGX_LensDistortionBrownConrady.h"
 #include "Utilities/AGX_BlueprintUtilities.h"
 #include "Utilities/AGX_ImportUtilities.h"
 #include "Utilities/OpenPLXUtilities.h"
@@ -26,6 +32,9 @@
 #include "Misc/Paths.h"
 #include "Tests/AutomationCommon.h"
 #include "UObject/Package.h"
+
+// Standard library includes.
+#include <limits>
 
 /*
  * This file contains tests for importing OpenPLX files to Blueprints.
@@ -449,6 +458,297 @@ private:
 namespace
 {
 	FOpenPLX_ImporterToBlueprint_BoxWithTextureTest OpenPLX_ImporterToBlueprint_BoxWithTextureTest;
+}
+
+//
+// sensors_imu test starts here.
+//
+
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
+	FCheckSensorsIMUImportedCommand, OpenPLX_ImporterToBlueprintTest_helpers::FOpenPLXImportState&,
+	State, FAutomationTestBase&, Test);
+
+bool FCheckSensorsIMUImportedCommand::Update()
+{
+	Test.TestNotNull(TEXT("Blueprint"), State.Blueprint);
+	if (State.Blueprint == nullptr)
+		return true;
+
+	TArray<UActorComponent*> Components =
+		FAGX_BlueprintUtilities::GetTemplateComponents(*State.Blueprint, EAGX_Inherited::Include);
+
+	// SceneRoot, 1 Rigid Body, 1 Cylinder, 1 trimesh, 1 collisionMesh, 1 RenderMesh, 1 IMU,
+	// 1 OpenPLXSignalHandler, 1 ModelSource.
+	Test.TestEqual(TEXT("sensors_imu num Components"), Components.Num(), 9);
+
+	UAGX_IMUSensorComponent* IMU = AgxAutomationCommon::GetByName<UAGX_IMUSensorComponent>(
+		Components, *FAGX_BlueprintUtilities::ToTemplateComponentName(TEXT("imu__logic")));
+	const UAGX_RigidBodyComponent* Body = AgxAutomationCommon::GetByName<UAGX_RigidBodyComponent>(
+		Components, *FAGX_BlueprintUtilities::ToTemplateComponentName("imu__body"));
+
+	Test.TestNotNull(TEXT("sensors_imu IMU Component"), IMU);
+	Test.TestNotNull(TEXT("sensors_imu Rigid Body Component"), Body);
+	if (IMU == nullptr || Body == nullptr)
+		return true;
+
+	Test.TestTrue(TEXT("sensors_imu IMU imported from OpenPLX"), IMU->bOpenPLXImported);
+
+	Test.TestEqual(
+		TEXT("sensors_imu IMU rigid body reference"),
+		FAGX_BlueprintUtilities::ToTemplateComponentName(IMU->RigidBody.Name.ToString()),
+		Body->GetFName().ToString());
+	Test.TestTrue(TEXT("sensors_imu IMU uses accelerometer"), IMU->bUseAccelerometer);
+	Test.TestTrue(TEXT("sensors_imu IMU uses gyroscope"), IMU->bUseGyroscope);
+	Test.TestTrue(TEXT("sensors_imu IMU uses magnetometer"), IMU->bUseMagnetometer);
+
+	const FAGX_RealInterval InfiniteRange(
+		-std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity());
+	AgxAutomationCommon::TestEqual(
+		Test, TEXT("sensors_imu accelerometer range"), IMU->AccelerometerRange, InfiniteRange);
+	AgxAutomationCommon::TestEqual(
+		Test, TEXT("sensors_imu gyroscope range"), IMU->GyroscopeRange, InfiniteRange);
+	AgxAutomationCommon::TestEqual(
+		Test, TEXT("sensors_imu magnetometer range"), IMU->MagnetometerRange, InfiniteRange);
+
+	const FVector CrossAxisSensitivityX(10.0, 13.0, 14.0);
+	const FVector CrossAxisSensitivityY(11.0, 15.0, 17.0);
+	const FVector CrossAxisSensitivityZ(12.0, 16.0, 18.0);
+
+	Test.TestEqual(
+		TEXT("sensors_imu accelerometer cross axis sensitivity X"),
+		IMU->AccelerometerCrossAxisSensitivityX, CrossAxisSensitivityX);
+	Test.TestEqual(
+		TEXT("sensors_imu accelerometer cross axis sensitivity Y"),
+		IMU->AccelerometerCrossAxisSensitivityY, CrossAxisSensitivityY);
+	Test.TestEqual(
+		TEXT("sensors_imu accelerometer cross axis sensitivity Z"),
+		IMU->AccelerometerCrossAxisSensitivityZ, CrossAxisSensitivityZ);
+	Test.TestEqual(
+		TEXT("sensors_imu accelerometer zero g bias"), IMU->AccelerometerZeroGBias,
+		FVector(700.0, -800.0, 900.0));
+	Test.TestEqual(
+		TEXT("sensors_imu accelerometer noise RMS"), IMU->AccelerometerNoiseRMS,
+		FVector(3000.0, 3100.0, 3200.0));
+	Test.TestEqual(
+		TEXT("sensors_imu accelerometer spectral noise density"),
+		IMU->AccelerometerSpectralNoiseDensity, FVector(2100.0, 2200.0, 2300.0));
+
+	Test.TestEqual(
+		TEXT("sensors_imu gyroscope cross axis sensitivity X"), IMU->GyroscopeCrossAxisSensitivityX,
+		CrossAxisSensitivityX);
+	Test.TestEqual(
+		TEXT("sensors_imu gyroscope cross axis sensitivity Y"), IMU->GyroscopeCrossAxisSensitivityY,
+		CrossAxisSensitivityY);
+	Test.TestEqual(
+		TEXT("sensors_imu gyroscope cross axis sensitivity Z"), IMU->GyroscopeCrossAxisSensitivityZ,
+		CrossAxisSensitivityZ);
+	Test.TestEqual(
+		TEXT("sensors_imu gyroscope zero rate bias"), IMU->GyroscopeZeroRateBias,
+		FVector(
+			FMath::RadiansToDegrees(7.0), -FMath::RadiansToDegrees(8.0),
+			-FMath::RadiansToDegrees(9.0)));
+	Test.TestEqual(
+		TEXT("sensors_imu gyroscope noise RMS"), IMU->GyroscopeNoiseRMS,
+		FVector(
+			FMath::RadiansToDegrees(30.0), FMath::RadiansToDegrees(31.0),
+			FMath::RadiansToDegrees(32.0)));
+	Test.TestEqual(
+		TEXT("sensors_imu gyroscope spectral noise density"), IMU->GyroscopeSpectralNoiseDensity,
+		FVector(
+			FMath::RadiansToDegrees(21.0), FMath::RadiansToDegrees(22.0),
+			FMath::RadiansToDegrees(23.0)));
+
+	Test.TestEqual(
+		TEXT("sensors_imu magnetometer cross axis sensitivity X"),
+		IMU->MagnetometerCrossAxisSensitivityX, CrossAxisSensitivityX);
+	Test.TestEqual(
+		TEXT("sensors_imu magnetometer cross axis sensitivity Y"),
+		IMU->MagnetometerCrossAxisSensitivityY, CrossAxisSensitivityY);
+	Test.TestEqual(
+		TEXT("sensors_imu magnetometer cross axis sensitivity Z"),
+		IMU->MagnetometerCrossAxisSensitivityZ, CrossAxisSensitivityZ);
+	Test.TestEqual(
+		TEXT("sensors_imu magnetometer zero flux bias"), IMU->MagnetometerZeroFluxBias,
+		FVector(7.0, -8.0, 9.0));
+	Test.TestEqual(
+		TEXT("sensors_imu magnetometer noise RMS"), IMU->MagnetometerNoiseRMS,
+		FVector(30.0, 31.0, 32.0));
+	Test.TestEqual(
+		TEXT("sensors_imu magnetometer spectral noise density"),
+		IMU->MagnetometerSpectralNoiseDensity, FVector(21.0, 22.0, 23.0));
+
+	return true;
+}
+
+class FOpenPLX_ImporterToBlueprint_SensorsIMUTest final
+	: public AgxAutomationCommon::FAgxAutomationTest
+{
+public:
+	FOpenPLX_ImporterToBlueprint_SensorsIMUTest()
+		: AgxAutomationCommon::FAgxAutomationTest(
+			  TEXT("FOpenPLX_ImporterToBlueprint_SensorsIMUTest"),
+			  TEXT("AGXUnreal.Editor.OpenPLX.ImporterToBlueprint.SensorsIMU"))
+	{
+		State.OpenPLXFile = TEXT("OpenPLX/sensors_imu/sensors_imu.openplx");
+		State.ExpectedCopiedOpenPLXFiles = {TEXT("sensors_imu.openplx")};
+		State.ExpectedImportedAssetsExcludingBaseBP = {
+			TEXT("Blueprint"),
+			TEXT("RenderMaterial"),
+			TEXT("RenderMesh"),
+			TEXT("StaticMesh"),
+			TEXT("BP_sensors_imu.uasset"),
+			TEXT("MI_TestSceneimubodyvisualmaterial.uasset"),
+			TEXT("SM_RenderMesh_DFDFC105AF455320A605D2BED084F5EE.uasset"),
+			TEXT("SM_CollisionMesh_0E82799234255ED3BB13025826E4FC89.uasset")};
+	}
+
+protected:
+	bool RunTest(const FString& Parameters) override
+	{
+		using namespace OpenPLX_ImporterToBlueprintTest_helpers;
+
+		BAIL_TEST_IF_NOT_EDITOR(false)
+
+		AddCommonOpenPLXImportCommands(State, *this);
+		ADD_LATENT_AUTOMATION_COMMAND(FCheckSensorsIMUImportedCommand(State, *this));
+		AddCommonOpenPLXCleanupCommands(State, *this);
+
+		return true;
+	}
+
+private:
+	OpenPLX_ImporterToBlueprintTest_helpers::FOpenPLXImportState State;
+};
+
+namespace
+{
+	FOpenPLX_ImporterToBlueprint_SensorsIMUTest OpenPLX_ImporterToBlueprint_SensorsIMUTest;
+}
+
+//
+// sensors_color_camera test starts here.
+//
+
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
+	FCheckSensorsColorCameraImportedCommand,
+	OpenPLX_ImporterToBlueprintTest_helpers::FOpenPLXImportState&, State, FAutomationTestBase&, Test);
+
+bool FCheckSensorsColorCameraImportedCommand::Update()
+{
+	Test.TestNotNull(TEXT("Blueprint"), State.Blueprint);
+	if (State.Blueprint == nullptr)
+		return true;
+
+	TArray<UActorComponent*> Components =
+		FAGX_BlueprintUtilities::GetTemplateComponents(*State.Blueprint, EAGX_Inherited::Include);
+
+	// SceneRoot, 1 Rigid Body, 1 Camera, 1 OpenPLXSignalHandler, 1 ModelSource.
+	Test.TestEqual(TEXT("sensors_color_camera num Components"), Components.Num(), 5);
+
+	UAGX_CameraSensorComponent* Camera =
+		AgxAutomationCommon::GetByName<UAGX_CameraSensorComponent>(
+			Components, *FAGX_BlueprintUtilities::ToTemplateComponentName(TEXT("camera__logic")));
+	Test.TestNotNull(TEXT("sensors_color_camera Camera Component"), Camera);
+	if (Camera == nullptr)
+		return true;
+
+	Test.TestTrue(
+		TEXT("sensors_color_camera Camera imported from OpenPLX"), Camera->bOpenPLXImported);
+
+	UAGX_CameraCMOSSensor* CMOSSensor = Cast<UAGX_CameraCMOSSensor>(Camera->PhotoDetector);
+	Test.TestNotNull(TEXT("sensors_color_camera Camera CMOS Sensor"), CMOSSensor);
+	if (CMOSSensor != nullptr)
+	{
+		Test.TestEqual(
+			TEXT("sensors_color_camera Camera CMOS Sensor size"), CMOSSensor->Size,
+			FVector2D(0.86, 0.5));
+		Test.TestEqual(TEXT("sensors_color_camera Camera CMOS Sensor ISO"), CMOSSensor->ISO, 100.0);
+		Test.TestEqual(
+			TEXT("sensors_color_camera Camera CMOS Sensor shutter speed"),
+			CMOSSensor->ShutterSpeed, 10.0e-3);
+		Test.TestTrue(
+			TEXT("sensors_color_camera Camera CMOS Sensor uses auto exposure"),
+			CMOSSensor->bUseAutoExposure);
+		Test.TestEqual(
+			TEXT("sensors_color_camera Camera CMOS Sensor dynamic range"),
+			CMOSSensor->DynamicRange, 5.0);
+	}
+
+	UAGX_CameraLensSingleElement* Lens =
+		Cast<UAGX_CameraLensSingleElement>(Camera->CameraLens);
+	Test.TestNotNull(TEXT("sensors_color_camera Camera Lens"), Lens);
+	if (Lens == nullptr)
+		return true;
+
+	Test.TestEqual(TEXT("sensors_color_camera Camera Lens focal length"), Lens->FocalLength, 0.3);
+	Test.TestEqual(TEXT("sensors_color_camera Camera Lens f-stop"), Lens->FStop, 2.0);
+	Test.TestTrue(TEXT("sensors_color_camera Camera Lens uses autofocus"), Lens->bUseAutofocus);
+	Test.TestEqual(
+		TEXT("sensors_color_camera Camera Lens minimum focus distance"),
+		Lens->MinimumFocusDistance, 1.0);
+
+	UAGX_LensDistortionBrownConrady* LensDistortion =
+		Cast<UAGX_LensDistortionBrownConrady>(Lens->LensDistortion);
+	Test.TestNotNull(TEXT("sensors_color_camera Camera Lens Distortion"), LensDistortion);
+	if (LensDistortion == nullptr)
+		return true;
+
+	Test.TestEqual(
+		TEXT("sensors_color_camera Camera Lens Distortion K1"), LensDistortion->K1, 0.08);
+	Test.TestEqual(
+		TEXT("sensors_color_camera Camera Lens Distortion K2"), LensDistortion->K2, 0.005);
+	Test.TestEqual(
+		TEXT("sensors_color_camera Camera Lens Distortion K3"), LensDistortion->K3, -0.0001);
+	Test.TestEqual(
+		TEXT("sensors_color_camera Camera Lens Distortion P1"), LensDistortion->P1, 0.0001);
+	Test.TestEqual(
+		TEXT("sensors_color_camera Camera Lens Distortion P2"), LensDistortion->P2, 0.0002);
+
+	return true;
+}
+
+class FOpenPLX_ImporterToBlueprint_SensorsColorCameraTest final
+	: public AgxAutomationCommon::FAgxAutomationTest
+{
+public:
+	FOpenPLX_ImporterToBlueprint_SensorsColorCameraTest()
+		: AgxAutomationCommon::FAgxAutomationTest(
+			  TEXT("FOpenPLX_ImporterToBlueprint_SensorsColorCameraTest"),
+			  TEXT("AGXUnreal.Editor.OpenPLX.ImporterToBlueprint.SensorsColorCamera"))
+	{
+		State.OpenPLXFile = TEXT("OpenPLX/sensors_color_camera/sensors_color_camera.openplx");
+		State.ExpectedCopiedOpenPLXFiles = {TEXT("sensors_color_camera.openplx")};
+		State.ExpectedImportedAssetsExcludingBaseBP = {
+			TEXT("Blueprint"),
+			TEXT("Camera"),
+			TEXT("BP_sensors_color_camera.uasset"),
+			TEXT("AGX_CameraCMOSSensor_cameralogic.uasset"),
+			TEXT("AGX_CameraLensSingleElement_cameralogic.uasset"),
+			TEXT("AGX_LensDistortionBrownConrady_cameralogic.uasset")};
+	}
+
+protected:
+	bool RunTest(const FString& Parameters) override
+	{
+		using namespace OpenPLX_ImporterToBlueprintTest_helpers;
+
+		BAIL_TEST_IF_NOT_EDITOR(false)
+
+		AddCommonOpenPLXImportCommands(State, *this);
+		ADD_LATENT_AUTOMATION_COMMAND(FCheckSensorsColorCameraImportedCommand(State, *this));
+		AddCommonOpenPLXCleanupCommands(State, *this);
+
+		return true;
+	}
+
+private:
+	OpenPLX_ImporterToBlueprintTest_helpers::FOpenPLXImportState State;
+};
+
+namespace
+{
+	FOpenPLX_ImporterToBlueprint_SensorsColorCameraTest
+		OpenPLX_ImporterToBlueprint_SensorsColorCameraTest;
 }
 
 namespace OpenPLX_ImporterToBlueprintTest_AgxIcon_helpers

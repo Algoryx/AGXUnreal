@@ -15,10 +15,14 @@ struct FOpenPLXMaterialBarrier;
 
 class UAGX_CableComponent;
 class UAGX_CableProperties;
+class UAGX_CameraLensBase;
+class UAGX_CameraPhotodetectorBase;
 class UAGX_CollisionGroupDisablerComponent;
 class UAGX_ConstraintComponent;
 class UAGX_ContactMaterial;
 class UAGX_ContactMaterialRegistrarComponent;
+class UAGX_LidarModelParameters;
+class UAGX_LensDistortionBase;
 class UAGX_MergeSplitThresholdsBase;
 class UAGX_ModelSourceComponent;
 class UAGX_ObserverFrameComponent;
@@ -27,6 +31,7 @@ class UAGX_ShapeComponent;
 class UAGX_ShapeMaterial;
 class UAGX_ShovelComponent;
 class UAGX_ShovelProperties;
+class UAGX_SensorComponentBase;
 class UAGX_SteeringComponent;
 class UAGX_SteeringParameters;
 class UAGX_TerrainWheelComponent;
@@ -67,6 +72,9 @@ struct AGXUNREAL_API FAGX_ImportContext
 
 	UPROPERTY(Transient)
 	TMap<FGuid, TObjectPtr<UAGX_TwoBodyTireComponent>> Tires;
+
+	UPROPERTY(Transient)
+	TMap<FGuid, TObjectPtr<UAGX_SensorComponentBase>> Sensors;
 
 	UPROPERTY(Transient)
 	TMap<FGuid, TObjectPtr<UAGX_ShovelComponent>> Shovels;
@@ -128,6 +136,20 @@ struct AGXUNREAL_API FAGX_ImportContext
 
 	UPROPERTY(Transient)
 	TMap<FGuid, TObjectPtr<UAGX_ContactMaterial>> ContactMaterials;
+
+	// Lidar Model Parameters are unique per Lidar on import. The key is the GUID of the Lidar.
+	UPROPERTY(Transient)
+	TMap<FGuid, TObjectPtr<UAGX_LidarModelParameters>> LidarModelParameters;
+
+	// Camera assets are unique per Camera on import. The key is the GUID of the Camera.
+	UPROPERTY(Transient)
+	TMap<FGuid, TObjectPtr<UAGX_CameraPhotodetectorBase>> CameraPhotodetectors;
+
+	UPROPERTY(Transient)
+	TMap<FGuid, TObjectPtr<UAGX_CameraLensBase>> CameraLenses;
+
+	UPROPERTY(Transient)
+	TMap<FGuid, TObjectPtr<UAGX_LensDistortionBase>> LensDistortions;
 
 	UPROPERTY(Transient)
 	TMap<FGuid, TObjectPtr<UAGX_ShovelProperties>> ShovelProperties;

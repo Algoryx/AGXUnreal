@@ -35,6 +35,12 @@
 #include "OpenPLX/OpenPLX_SignalHandlerComponent.h"
 #include "OpenPLX/OpenPLXMaterialBarrier.h"
 #include "RigidBodyBarrier.h"
+#include "Sensors/AGX_CameraSensorComponent.h"
+#include "Sensors/AGX_IMUSensorComponent.h"
+#include "Sensors/AGX_LidarSensorComponent.h"
+#include "Sensors/CameraBarrier.h"
+#include "Sensors/IMUBarrier.h"
+#include "Sensors/LidarBarrier.h"
 #include "Shapes/AnyShapeBarrier.h"
 #include "Shapes/AGX_BoxShapeComponent.h"
 #include "Shapes/AGX_CapsuleShapeComponent.h"
@@ -209,6 +215,9 @@ namespace AGX_Importer_helpers
 		if constexpr (std::is_base_of_v<UAGX_TrackComponent, T>)
 			return Context.Tracks;
 
+		if constexpr (std::is_base_of_v<UAGX_SensorComponentBase, T>)
+			return Context.Sensors;
+
 		// Unsupported types will yield compile errors.
 	}
 
@@ -229,8 +238,8 @@ namespace AGX_Importer_helpers
 	{
 		if (Settings.ImportType == EAGX_ImportType::Plx)
 		{
-			if (!Settings.FilePath.IsEmpty() && !Settings.FilePath.StartsWith(
-					FOpenPLXUtilities::GetModelsDirectory()))
+			if (!Settings.FilePath.IsEmpty() &&
+				!Settings.FilePath.StartsWith(FOpenPLXUtilities::GetModelsDirectory()))
 			{
 				UE_LOG(
 					LogAGX, Error, TEXT("OpenPLX file must reside in '%s'."),
@@ -297,30 +306,6 @@ namespace AGX_Importer_helpers
 					}
 				}
 			}
-		}
-	}
-
-	void ConditionallyDisableConstraints(
-		const FSimulationObjectCollection& SimObjects, FAGX_ImportContext& Context)
-	{
-		// This is a work-around for imported OpenPLX models, where the
-		// agxOpenPlx::OpenPlxToAgxMapper lets constraints (OpenPLX: Interactions) stay enabled even
-		// though the user have disabled them. Instead, it disables all ElementaryConstraitns. So
-		// for us to give the same behavior as in AGX Dynamcis, we need to "fake" the disable state
-		// on the high-level Constraint since we don't have a representation of Elementary
-		// Constraints in AGXUnreal.
-		AGX_CHECK(Context.Settings->ImportType == EAGX_ImportType::Plx);
-		for (const auto& Barrier : SimObjects.CollectAllConstraints())
-		{
-			if (!Barrier.HasNative())
-				return;
-
-			auto Component = Context.Constraints.FindRef(Barrier.GetGuid());
-			if (Component == nullptr)
-				return;
-
-			if (Barrier.IsAllElementaryConstraintsDisabled())
-				Component->SetEnable(false);
 		}
 	}
 
@@ -401,7 +386,7 @@ FAGX_ImportResult UAGX_Importer::Import(const FAGX_ImportSettings& Settings)
 	BatchBuildStaticMeshes(Context);
 #endif
 
-	PostImport(SimObjects);
+	PostImport();
 	return FAGX_ImportResult(Result, ImportedActor.Get(), &Context);
 }
 
@@ -797,6 +782,36 @@ EAGX_ImportResult UAGX_Importer::AddComponents(
 		}
 	}
 
+	{
+		FScopedSlowTask T((float) SimObjects.GetSensors().Num(), FText::FromString("Sensors"));
+		for (const auto& Sensor : SimObjects.GetSensors())
+		{
+			T.EnterProgressFrame(
+				1.f, FText::FromString(FString::Printf(TEXT("Processing: %s"), *Sensor.GetName())));
+			if (FCameraBarrier::IsCamera(Sensor))
+			{
+				Res |= AddCamera(Sensor, OutActor);
+			}
+			else if (FLidarBarrier::IsLidar(Sensor))
+			{
+				Res |= AddLidar(Sensor, OutActor);
+			}
+			else if (FIMUBarrier::IsIMU(Sensor))
+			{
+				Res |= AddIMU(Sensor, OutActor);
+			}
+			else
+			{
+				UE_LOG(
+					LogAGX, Warning,
+					TEXT("Unsupported Sensor '%s' encountered during import. It will not be "
+						 "imported."),
+					*Sensor.GetName());
+				Res |= EAGX_ImportResult::RecoverableErrorsOccured;
+			}
+		}
+	}
+
 	if (SimObjects.GetContactMaterials().Num() > 0)
 	{
 		Res |= AddContactMaterialRegistrarComponent(SimObjects, OutActor);
@@ -871,6 +886,57 @@ EAGX_ImportResult UAGX_Importer::AddShovel(const FShovelBarrier& Shovel, AActor&
 	return AddComponent<UAGX_ShovelComponent, FShovelBarrier>(Shovel, *Parent, OutActor);
 }
 
+EAGX_ImportResult UAGX_Importer::AddCamera(const FSensorBarrier& Sensor, AActor& OutActor)
+{
+	const FCameraBarrier& Camera = static_cast<const FCameraBarrier&>(Sensor);
+	FRigidBodyBarrier BodyBarrier = Camera.GetRigidBody();
+	USceneComponent* Parent = OutActor.GetRootComponent();
+	if (BodyBarrier.HasNative())
+	{
+		UAGX_RigidBodyComponent* Body = Context.RigidBodies.FindRef(BodyBarrier.GetGuid());
+		check(Body != nullptr);
+		Parent = Body;
+	}
+
+	return AddComponent<UAGX_CameraSensorComponent, FSensorBarrier>(Sensor, *Parent, OutActor);
+}
+
+EAGX_ImportResult UAGX_Importer::AddLidar(const FSensorBarrier& Sensor, AActor& OutActor)
+{
+	const FLidarBarrier& Lidar = static_cast<const FLidarBarrier&>(Sensor);
+	FRigidBodyBarrier BodyBarrier = Lidar.GetRigidBody();
+	USceneComponent* Parent = OutActor.GetRootComponent();
+	if (BodyBarrier.HasNative())
+	{
+		UAGX_RigidBodyComponent* Body = Context.RigidBodies.FindRef(BodyBarrier.GetGuid());
+		check(Body != nullptr);
+		Parent = Body;
+	}
+
+	return AddComponent<UAGX_LidarSensorComponent, FSensorBarrier>(Sensor, *Parent, OutActor);
+}
+
+EAGX_ImportResult UAGX_Importer::AddIMU(const FSensorBarrier& Sensor, AActor& OutActor)
+{
+	const FIMUBarrier& IMU = static_cast<const FIMUBarrier&>(Sensor);
+	if (!IMU.HasAtMostOneSubsensorOfSameType())
+	{
+		UE_LOG(
+			LogAGX, Warning,
+			TEXT("IMU sensor '%s' has more than one subsensor of the same type. This configuration "
+				 "is not supported and the IMU will not be imported. You may instead create "
+				 "several IMU sensors to ensure at most one subsensor of a certain type is used in "
+				 "each IMU sensor."),
+			*IMU.GetName());
+		return EAGX_ImportResult::RecoverableErrorsOccured;
+	}
+
+	// Note: an IMU Sensor should never be child of a Rigid Body.
+	// The Rigid Body is selected from its Details Panel.
+	USceneComponent* Parent = OutActor.GetRootComponent();
+	return AddComponent<UAGX_IMUSensorComponent, FSensorBarrier>(Sensor, *Parent, OutActor);
+}
+
 EAGX_ImportResult UAGX_Importer::AddSignalHandlerComponent(
 	const FSimulationObjectCollection& SimObjects, AActor& OutActor)
 {
@@ -891,12 +957,11 @@ EAGX_ImportResult UAGX_Importer::AddSignalHandlerComponent(
 	return EAGX_ImportResult::Success;
 }
 
-void UAGX_Importer::PostImport(const FSimulationObjectCollection& SimObjects)
+void UAGX_Importer::PostImport()
 {
 	if (Context.Settings->ImportType == EAGX_ImportType::Plx)
 	{
 		AGX_Importer_helpers::ConditionallyHideShapes(Context);
-		AGX_Importer_helpers::ConditionallyDisableConstraints(SimObjects, Context);
 
 		if (Context.Settings->bRuntimeImport)
 		{

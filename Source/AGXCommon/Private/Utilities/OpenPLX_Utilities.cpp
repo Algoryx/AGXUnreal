@@ -2,6 +2,60 @@
 
 #include "Utilities/OpenPLX_Utilities.h"
 
+// AGX Dynamics for Unreal includes.
+#include "OpenPLX/OpenPLX_Inputs.h"
+#include "OpenPLX/OpenPLX_Outputs.h"
+
+namespace OpenPLX_Utilities_helpers
+{
+	template <typename TypeT>
+	EOpenPLX_ValueLayout GetValueLayout(TypeT Type)
+	{
+		using Utilities = FOpenPLX_Utilities;
+		if (Utilities::IsRealType(Type))
+			return EOpenPLX_ValueLayout::Real;
+		if (Utilities::IsBooleanType(Type))
+			return EOpenPLX_ValueLayout::Boolean;
+		if (Utilities::IsIntegerType(Type))
+			return EOpenPLX_ValueLayout::Integer;
+		if (Utilities::IsRangeType(Type))
+			return EOpenPLX_ValueLayout::RangeReal;
+		if (Utilities::IsVector2Type(Type))
+			return EOpenPLX_ValueLayout::Vector2;
+		if (Utilities::IsRPYType(Type))
+			return EOpenPLX_ValueLayout::RPY;
+		if (Utilities::IsVectorType(Type))
+			return EOpenPLX_ValueLayout::Vector3;
+		return EOpenPLX_ValueLayout::Unsupported;
+	}
+}
+
+EOpenPLX_ValueLayout FOpenPLX_Utilities::GetValueLayout(EOpenPLX_InputType Type)
+{
+	return OpenPLX_Utilities_helpers::GetValueLayout(Type);
+}
+
+EOpenPLX_ValueLayout FOpenPLX_Utilities::GetValueLayout(EOpenPLX_OutputType Type)
+{
+	if (IsIMUOutputType(Type))
+		return EOpenPLX_ValueLayout::IMU;
+	if (IsLidarOutputType(Type))
+		return EOpenPLX_ValueLayout::Lidar;
+	return OpenPLX_Utilities_helpers::GetValueLayout(Type);
+}
+
+EOpenPLX_ValueLayout FOpenPLX_Utilities::GetResolvedValueLayout(const FOpenPLX_Input& Input)
+{
+	return Input.ValueLayout == EOpenPLX_ValueLayout::Unspecified ? GetValueLayout(Input.Type)
+																  : Input.ValueLayout;
+}
+
+EOpenPLX_ValueLayout FOpenPLX_Utilities::GetResolvedValueLayout(const FOpenPLX_Output& Output)
+{
+	return Output.ValueLayout == EOpenPLX_ValueLayout::Unspecified ? GetValueLayout(Output.Type)
+																   : Output.ValueLayout;
+}
+
 bool FOpenPLX_Utilities::IsRealType(EOpenPLX_InputType Type)
 {
 	switch (Type)
@@ -159,18 +213,6 @@ bool FOpenPLX_Utilities::IsIntegerType(EOpenPLX_OutputType Type)
 	}
 }
 
-bool FOpenPLX_Utilities::IsUnsignedIntegerType(EOpenPLX_InputType Type)
-{
-	// Add switch statement here once we identify an input with unsigned integer type.
-	return false;
-}
-
-bool FOpenPLX_Utilities::IsUnsignedIntegerType(EOpenPLX_OutputType Type)
-{
-	// Add switch statement here once we identify an output with unsigned integer type.
-	return false;
-}
-
 bool FOpenPLX_Utilities::IsBooleanType(EOpenPLX_InputType Type)
 {
 	switch (Type)
@@ -180,6 +222,7 @@ bool FOpenPLX_Utilities::IsBooleanType(EOpenPLX_InputType Type)
 		case EOpenPLX_InputType::EnableInteractionInput:
 		case EOpenPLX_InputType::EngageInput:
 		case EOpenPLX_InputType::TorqueConverterLockUpInput:
+		case EOpenPLX_InputType::CameraCaptureInput:
 			return true;
 		default:
 			return false;
@@ -201,6 +244,38 @@ bool FOpenPLX_Utilities::IsBooleanType(EOpenPLX_OutputType Type)
 	}
 }
 
+bool FOpenPLX_Utilities::IsIMUOutputType(EOpenPLX_OutputType Type)
+{
+	switch (Type)
+	{
+		case EOpenPLX_OutputType::IMUOutput:
+			return true;
+		default:
+			return false;
+	}
+}
+
+bool FOpenPLX_Utilities::IsLidarOutputType(EOpenPLX_OutputType Type)
+{
+	switch (Type)
+	{
+		case EOpenPLX_OutputType::LidarOutput:
+			return true;
+		default:
+			return false;
+	}
+}
+
+bool FOpenPLX_Utilities::IsCameraColorOutputType(EOpenPLX_OutputType Type)
+{
+	switch (Type)
+	{
+		case EOpenPLX_OutputType::CameraColorOutput:
+			return true;
+		default:
+			return false;
+	}
+}
 
 const TCHAR* FOpenPLX_Utilities::GetPrimitiveTypeName(EOpenPLX_InputType Type)
 {
@@ -208,8 +283,6 @@ const TCHAR* FOpenPLX_Utilities::GetPrimitiveTypeName(EOpenPLX_InputType Type)
 		return TEXT("Boolean");
 	if (IsIntegerType(Type))
 		return TEXT("Integer");
-	if (IsUnsignedIntegerType(Type))
-		return TEXT("UnsignedInteger");
 	if (IsRealType(Type))
 		return TEXT("Real");
 	if (IsRangeType(Type))
@@ -227,8 +300,6 @@ const TCHAR* FOpenPLX_Utilities::GetPrimitiveTypeName(EOpenPLX_OutputType Type)
 		return TEXT("Boolean");
 	if (IsIntegerType(Type))
 		return TEXT("Integer");
-	if (IsUnsignedIntegerType(Type))
-		return TEXT("UnsignedInteger");
 	if (IsRealType(Type))
 		return TEXT("Real");
 	if (IsRangeType(Type))
@@ -237,5 +308,7 @@ const TCHAR* FOpenPLX_Utilities::GetPrimitiveTypeName(EOpenPLX_OutputType Type)
 		return TEXT("Vector2");
 	if (IsVectorType(Type))
 		return TEXT("Vector");
+	if (IsLidarOutputType(Type))
+		return TEXT("Lidar Output");
 	return TEXT("(unknown)");
 }

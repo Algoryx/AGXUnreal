@@ -20,6 +20,7 @@ class UAGX_RigidBodyComponent;
 
 struct FAGX_ImportSettings;
 struct FObserverFrameBarrier;
+struct FSensorBarrier;
 struct FSimulationObjectCollection;
 
 struct AGXUNREAL_API FAGX_ImportResult
@@ -87,10 +88,14 @@ private:
 
 	EAGX_ImportResult AddShovel(const FShovelBarrier& Shovel, AActor& OutActor);
 
+	EAGX_ImportResult AddCamera(const FSensorBarrier& Sensor, AActor& OutActor);
+	EAGX_ImportResult AddLidar(const FSensorBarrier& Sensor, AActor& OutActor);
+	EAGX_ImportResult AddIMU(const FSensorBarrier& Sensor, AActor& OutActor);
+
 	EAGX_ImportResult AddSignalHandlerComponent(
 		const FSimulationObjectCollection& SimObjects, AActor& OutActor);
 
-	void PostImport(const FSimulationObjectCollection& SimObjects);
+	void PostImport();
 
 	UPROPERTY(Transient)
 	TObjectPtr<AActor> ImportedActor;

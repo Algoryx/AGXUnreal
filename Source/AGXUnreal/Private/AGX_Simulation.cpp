@@ -19,7 +19,6 @@
 #include "Materials/AGX_ContactMaterial.h"
 #include "Materials/AGX_ShapeMaterial.h"
 #include "Materials/AGX_TerrainMaterial.h"
-#include "Sensors/AGX_LidarSurfaceMaterial.h"
 #include "Shapes/AGX_ShapeComponent.h"
 #include "Shapes/AnyShapeBarrier.h"
 #include "Shapes/ShapeBarrier.h"
@@ -35,6 +34,7 @@
 #include "Utilities/AGX_RenderUtilities.h"
 #include "Utilities/AGX_NotificationUtilities.h"
 #include "Utilities/AGX_Stats.h"
+#include "Utilities/ROS2Utilities.h"
 #include "Vehicle/AGX_SteeringComponent.h"
 #include "Vehicle/AGX_TrackComponent.h"
 #include "Vehicle/AGX_TrackInternalMergeProperties.h"
@@ -751,6 +751,10 @@ bool UAGX_Simulation::GetEnableAMOR()
 void UAGX_Simulation::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
+
+	// ROS2 Components can create publishers and subscribers without a native physics Simulation.
+	// Select the backend here, before Play begins, rather than waiting for CreateNative.
+	AGX_ROS2Utilities::SetBackend(ROS2Backend);
 }
 
 void UAGX_Simulation::Deinitialize()
@@ -786,13 +790,6 @@ void UAGX_Simulation::Deinitialize()
 
 	if (DebuggerBarrier.HasNative())
 		StopWebDebugging();
-
-	if (auto LidarSurfaceMaterial =
-			GetAssetFrom<UAGX_LidarSurfaceMaterial>(DefaultLidarSurfaceMaterial))
-	{
-		if (LidarSurfaceMaterial->HasNative())
-			LidarSurfaceMaterial->ReleaseNative();
-	}
 
 	Super::Deinitialize();
 	if (HasNative())
@@ -1206,7 +1203,9 @@ void UAGX_Simulation::Step(double DeltaTime)
 			NumSteps = 0;
 			break;
 		default:
-			UE_LOG(LogAGX, Error, TEXT("Unknown step mode: %d"), StepMode);
+			UE_LOG(
+				LogAGX, Error, TEXT("Unknown step mode: %d"),
+				static_cast<int32>(StepMode.GetValue()));
 	}
 
 	SET_DWORD_STAT(STAT_AGXU_NumSteps, NumSteps);
@@ -1614,9 +1613,7 @@ void UAGX_Simulation::StartWebDebugging(bool OpenViewInBrowser)
 {
 #if PLATFORM_LINUX
 	UE_LOG(LogAGX, Warning, TEXT("WebDebugger is currently not supported on Linux."));
-	return;
-#endif
-
+#else
 	if (!DebuggerBarrier.HasNative())
 		DebuggerBarrier.AllocateNative(WebDebuggerServerPort);
 
@@ -1631,6 +1628,7 @@ void UAGX_Simulation::StartWebDebugging(bool OpenViewInBrowser)
 			FString::Printf(TEXT("http://localhost:%d/"), WebDebuggerServerPort);
 		FPlatformProcess::LaunchURL(*DebuggerPageUrl, NULL, NULL);
 	}
+#endif
 }
 
 void UAGX_Simulation::StopWebDebugging()

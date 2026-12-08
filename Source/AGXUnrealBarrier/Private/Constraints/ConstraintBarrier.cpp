@@ -112,16 +112,16 @@ int32 FConstraintBarrier::GetSolveType() const
 	return int32(NativeRef->Native->getSolveType());
 }
 
-void FConstraintBarrier::SetElasticity(double Elasticity, int32 Dof)
+void FConstraintBarrier::SetStiffness(double Stiffness, int32 Dof)
 {
 	check(HasNative());
-	NativeRef->Native->setElasticity(Elasticity, Dof);
+	NativeRef->Native->setStiffness(Stiffness, Dof);
 }
 
-double FConstraintBarrier::GetElasticity(int32 Dof) const
+double FConstraintBarrier::GetStiffness(int32 Dof) const
 {
 	check(HasNative());
-	return NativeRef->Native->getElasticity(Dof);
+	return NativeRef->Native->getStiffness(Dof);
 }
 
 void FConstraintBarrier::SetCompliance(double Compliance, int32 Dof)
@@ -136,16 +136,16 @@ double FConstraintBarrier::GetCompliance(int32 Dof) const
 	return NativeRef->Native->getCompliance(Dof);
 }
 
-void FConstraintBarrier::SetSpookDamping(double SpookDamping, int32 Dof)
+void FConstraintBarrier::SetAttenuation(double Attenuation, int32 Dof)
 {
 	check(HasNative());
-	NativeRef->Native->setDamping(SpookDamping, Dof);
+	NativeRef->Native->setAttenuation(Attenuation, Dof);
 }
 
-double FConstraintBarrier::GetSpookDamping(int32 Dof) const
+double FConstraintBarrier::GetAttenuation(int32 Dof) const
 {
 	check(HasNative());
-	return NativeRef->Native->getDamping(Dof);
+	return NativeRef->Native->getAttenuation(Dof);
 }
 
 void FConstraintBarrier::SetForceRange(double Min, double Max, int32 Dof)
@@ -397,19 +397,39 @@ bool FConstraintBarrier::IsRotational() const
 	return true;
 }
 
-bool FConstraintBarrier::IsAllElementaryConstraintsDisabled() const
+TArray<FAGX_ElementaryConstraintEnabledState>
+FConstraintBarrier::GetElementaryConstraintEnableStates() const
 {
 	check(HasNative());
 
+	TArray<FAGX_ElementaryConstraintEnabledState> EnableStates;
 	auto NumEc = NativeRef->Native->getNumElementaryConstraints();
-	if (NumEc == 0)
-		return false;
-
-	for (decltype(NumEc) I = 0; I < NumEc; I++)
+	EnableStates.Reserve(NumEc);
+	for (decltype(NumEc) I = 0; I < NumEc; ++I)
 	{
-		if (NativeRef->Native->getElementaryConstraint(I)->getEnable())
-			return false;
+		auto* ElementaryConstraint = NativeRef->Native->getElementaryConstraint(I);
+		EnableStates.Emplace(
+			FName(*Convert(ElementaryConstraint->getName())), ElementaryConstraint->getEnable());
 	}
 
-	return true;
+	return EnableStates;
+}
+
+bool FConstraintBarrier::SetElementaryConstraintEnabled(const FString& Name, bool bEnable)
+{
+	check(HasNative());
+
+	const agx::Name NameAGX = Convert(Name);
+	const auto NumEc = NativeRef->Native->getNumElementaryConstraints();
+	for (std::remove_const_t<decltype(NumEc)> I = 0; I < NumEc; I++)
+	{
+		auto* const ElementaryConstraint = NativeRef->Native->getElementaryConstraint(I);
+		if (ElementaryConstraint->getName() == NameAGX)
+		{
+			ElementaryConstraint->setEnable(bEnable);
+			return true;
+		}
+	}
+
+	return false;
 }

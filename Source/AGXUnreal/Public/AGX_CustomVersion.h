@@ -84,6 +84,8 @@ struct AGXUNREAL_API FAGX_CustomVersion
 		// implementation.
 		TrackReducedOrderTrackImplementation,
 
+		// Update to attenuation and friction compliance APIs throughout AGXUnreal.
+		DampingToAttenuation,
 		// TerrainWheelDeformationProperties Asset introduced, to hold deformation properties for an
 		// AGX Terrain Wheel.
 		TerrainWheelDeformationPropertiesAsset,

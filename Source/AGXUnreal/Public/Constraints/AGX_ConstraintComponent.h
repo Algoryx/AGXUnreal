@@ -4,6 +4,7 @@
 
 // AGX Dynamics for Unreal includes.
 #include "AMOR/AGX_ConstraintMergeSplitProperties.h"
+#include "AGX_ElementaryConstraintEnabledState.h"
 #include "AGX_NativeOwner.h"
 #include "AGX_PropertyChangedDispatcher.h"
 #include "AGX_RealInterval.h"
@@ -136,24 +137,49 @@ public:
 	double GetCompliance(EGenericDofIndex Index) const;
 
 	UFUNCTION(BlueprintCallable, Category = "AGX Constraint")
+	void SetStiffness(EGenericDofIndex Index, double InStiffness);
+
+	UFUNCTION(
+		BlueprintCallable, Category = "AGX Constraint",
+		Meta = (DeprecatedFunction, DeprecationMessage = "Use SetStiffness instead."))
 	void SetElasticity(EGenericDofIndex Index, double InElasticity);
 
 	UFUNCTION(BlueprintCallable, Category = "AGX Constraint")
+	double GetStiffness(EGenericDofIndex Index) const;
+
+	UFUNCTION(
+		BlueprintCallable, Category = "AGX Constraint",
+		Meta = (DeprecatedFunction, DeprecationMessage = "Use GetStiffness instead."))
 	double GetElasticity(EGenericDofIndex Index) const;
 
 	/**
-	 * The damping (spook) of the Constraint [s].
-	 * The value is the time the constraint has to fulfill its violation.
+	 * Attenuation of the Constraint [steps].
 	 */
 	UPROPERTY(
 		EditAnywhere, Category = "AGX Constraint",
-		Meta = (SliderMin = "1e-2", SliderMax = "5.0", SliderExponent = "2"))
-	FAGX_ConstraintDoublePropertyPerDof SpookDamping;
+		Meta = (SliderMin = "0", SliderMax = "300.0", SliderExponent = "2"))
+	FAGX_ConstraintDoublePropertyPerDof Attenuation;
 
 	UFUNCTION(BlueprintCallable, Category = "AGX Constraint")
+	void SetAttenuation(EGenericDofIndex Index, double InAttenuation);
+
+	UFUNCTION(
+		BlueprintCallable, Category = "AGX Constraint",
+		Meta =
+			(DeprecatedFunction,
+			 DeprecationMessage =
+				 "Use SetAttenuation with the appropriate damping/attenuation conversion."))
 	void SetSpookDamping(EGenericDofIndex Index, double InSpookDamping);
 
 	UFUNCTION(BlueprintCallable, Category = "AGX Constraint")
+	double GetAttenuation(EGenericDofIndex Index) const;
+
+	UFUNCTION(
+		BlueprintCallable, Category = "AGX Constraint",
+		Meta =
+			(DeprecatedFunction,
+			 DeprecationMessage =
+				 "Use GetAttenuation with the appropriate damping/attenuation conversion."))
 	double GetSpookDamping(EGenericDofIndex Index) const;
 
 	/**
@@ -186,6 +212,29 @@ public:
 	 */
 	UPROPERTY(EditAnywhere, Category = "AGX Constraint")
 	bool bComputeForces = false;
+
+	/**
+	 * The enable state of each Elementary Constraint belonging to this Constraint. Populated when
+	 * importing an AGX Dynamics or OpenPLX model.
+	 */
+	UPROPERTY(EditAnywhere, EditFixedSize, AdvancedDisplay, Category = "AGX Constraint")
+	TArray<FAGX_ElementaryConstraintEnabledState> ElementaryConstraintsEnabled;
+
+	/**
+	 * Set the enable state of the named Elementary Constraint.
+	 *
+	 * If the native Constraint has not yet been created, the state is stored and applied when it is
+	 * created.
+	 *
+	 * @return True if the native Constraint has not yet been created, or if it contains an
+	 * Elementary Constraint with the given name. Returns false otherwise.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "AGX Constraint")
+	bool SetElementaryConstraintEnabled(FName ElementaryConstraintName, bool bInEnable);
+
+	/** Set the enable state of every Elementary Constraint belonging to this Constraint. */
+	UFUNCTION(BlueprintCallable, Category = "AGX Constraint")
+	void SetAllElementaryConstraintsEnabled(bool bInEnable);
 
 	/**
 	 * Enable or disable computation of the forces applied to the dynamic bodies in this constraint.
@@ -389,7 +438,9 @@ public:
 
 	void UpdateNativeCompliance();
 
-	void UpdateNativeSpookDamping();
+	void UpdateNativeAttenuation();
+
+	void UpdateNativeElementaryConstraintsEnabled();
 
 	// ~Begin UActorComponent interface.
 	virtual void BeginPlay() override;
@@ -458,30 +509,28 @@ public: // Deprecated functions.
 
 	UFUNCTION(
 		BlueprintCallable, Category = "AGX Constraint",
-		Meta =
-			(DeprecatedFunction,
-			 DeprecationMessage = "Use SetElasticity instead of SetElasticityFloat"))
+		Meta = (DeprecatedFunction, DeprecationMessage = "Use SetStiffness instead."))
 	void SetElasticityFloat(EGenericDofIndex Index, float InElasticity);
 
 	UFUNCTION(
 		BlueprintCallable, Category = "AGX Constraint",
-		Meta =
-			(DeprecatedFunction,
-			 DeprecationMessage = "Use GetElasticity instead of GetElasticityFloat"))
+		Meta = (DeprecatedFunction, DeprecationMessage = "Use GetStiffness instead."))
 	float GetElasticityFloat(EGenericDofIndex Index) const;
 
 	UFUNCTION(
 		BlueprintCallable, Category = "AGX Constraint",
 		Meta =
 			(DeprecatedFunction,
-			 DeprecationMessage = "Use SetSpookDamping instead of SetSpookDampinFloat"))
+			 DeprecationMessage =
+				 "Use SetAttenuation with the appropriate damping/attenuation conversion."))
 	void SetSpookDampingFloat(EGenericDofIndex Index, float InSpookDamping);
 
 	UFUNCTION(
 		BlueprintCallable, Category = "AGX Constraint",
 		Meta =
 			(DeprecatedFunction,
-			 DeprecationMessage = "Use GetSpookDamping instead of GetSpookDampingFloat"))
+			 DeprecationMessage =
+				 "Use GetAttenuation with the appropriate damping/attenuation conversion."))
 	float GetSpookDampingFloat(EGenericDofIndex Index) const;
 
 	UFUNCTION(
@@ -558,6 +607,9 @@ private:
 	const TMap<EGenericDofIndex, int32> NativeDofIndexMap;
 
 private: // Deprecated functionality.
+	UPROPERTY()
+	FAGX_ConstraintDoublePropertyPerDof SpookDamping_DEPRECATED;
+
 	/**
 	 * The elasticity in a certain DOF. Measured in [N/m] for translational DOFs and [Nm/rad] for
 	 * rotational DOFs.
