@@ -11,6 +11,7 @@
 #include <variant>
 
 class FSimulationBarrier;
+struct FAGX_DistributedDeadReckoningParameters;
 struct FOpenPLX_Input;
 
 /** Signal storage: routing takes Unreal conventions; incoming values retain OpenPLX
@@ -88,6 +89,10 @@ public:
 	FDistributedApplicationBarrier& operator=(const FDistributedApplicationBarrier&) = delete;
 
 	bool Initialize(FSimulationBarrier& Simulation, const FString& ZenohEndpoint);
+
+	void SetDeadReckoningParameters(const FAGX_DistributedDeadReckoningParameters& Parameters);
+	FAGX_DistributedDeadReckoningParameters GetDeadReckoningParameters() const;
+
 	void SetStartCompletedCallback(FAGXDistributedStartCompletedCallback Callback);
 	void SetSpawnEntityCallback(FAGXDistributedSpawnEntityCallback Callback);
 	void SetRemoveEntityCallback(FAGXDistributedRemoveEntityCallback Callback);

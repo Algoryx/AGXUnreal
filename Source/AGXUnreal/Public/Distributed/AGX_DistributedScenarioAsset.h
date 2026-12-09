@@ -2,6 +2,10 @@
 
 #pragma once
 
+// AGX Dynamics for Unreal includes.
+#include "Distributed/AGX_DistributedDeadReckoningParameters.h"
+
+// Unreal Engine includes.
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
 
@@ -17,6 +21,14 @@ class AGXUNREAL_API UAGX_DistributedScenarioAsset : public UDataAsset
 	GENERATED_BODY()
 
 public:
+
+	/**
+	 * Client-wide publication settings applied when this scenario's distributed client is created.
+	 * Changes take effect the next time the client is created.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dead Reckoning")
+	FAGX_DistributedDeadReckoningParameters DeadReckoning;
+
 	/** Limit network submissions per world tick to keep large placement sets responsive. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Spawning", meta = (ClampMin = "1"))
 	int32 MaxSpawnRequestsPerTick {32};

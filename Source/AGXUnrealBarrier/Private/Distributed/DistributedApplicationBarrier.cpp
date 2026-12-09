@@ -6,6 +6,7 @@
 #include "AGX_LogCategory.h"
 #include "BarrierOnly/AGXRefs.h"
 #include "BarrierOnly/AGXTypeConversions.h"
+#include "Distributed/AGX_DistributedDeadReckoningParameters.h"
 #include "Distributed/DistributedBodyState.h"
 #include "Distributed/DistributedEventQueue.h"
 #include "Distributed/UnrealApplicationLayer.h"
@@ -34,6 +35,7 @@
 #include <agx/Vec2.h>
 #include <agx/Vec3.h>
 #include <agxDistributed/AssetId.h>
+#include <agxDistributed/Client.h>
 #include <agxDistributed/EntityId.h>
 #include <agxDistributed/Node.h>
 #include <agxDistributed/ScenarioInfo.h>
@@ -227,6 +229,46 @@ bool FDistributedApplicationBarrier::Initialize(
 			*FString(UTF8_TO_TCHAR(Error.what())));
 		return false;
 	}
+}
+
+void FDistributedApplicationBarrier::SetDeadReckoningParameters(
+	const FAGX_DistributedDeadReckoningParameters& Parameters)
+{
+	check(IsInGameThread());
+	if (Impl->Native == nullptr)
+		return;
+
+	agxDistributed::Client::DeadReckoningParameters NativeParameters;
+	NativeParameters.maxSendInterval = ConvertToAGX(Parameters.MaxSendInterval);
+	NativeParameters.positionErrorThreshold =
+		ConvertDistanceToAGX(Parameters.PositionErrorThreshold);
+	NativeParameters.rotationErrorThreshold = ConvertAngleToAGX(Parameters.RotationErrorThreshold);
+	NativeParameters.velocityErrorThreshold =
+		ConvertDistanceToAGX(Parameters.VelocityErrorThreshold);
+	NativeParameters.angularVelocityErrorThreshold =
+		ConvertAngleToAGX(Parameters.AngularVelocityErrorThreshold);
+	Impl->Native->setDeadReckoningParameters(NativeParameters);
+}
+
+FAGX_DistributedDeadReckoningParameters FDistributedApplicationBarrier::GetDeadReckoningParameters()
+	const
+{
+	check(IsInGameThread());
+	if (Impl->Native == nullptr)
+		return {};
+
+	const auto NativeParameters = Impl->Native->getDeadReckoningParameters();
+	FAGX_DistributedDeadReckoningParameters Parameters;
+	Parameters.MaxSendInterval = ConvertToUnreal<double>(NativeParameters.maxSendInterval);
+	Parameters.PositionErrorThreshold =
+		ConvertDistanceToUnreal<double>(NativeParameters.positionErrorThreshold);
+	Parameters.RotationErrorThreshold =
+		ConvertAngleToUnreal<double>(NativeParameters.rotationErrorThreshold);
+	Parameters.VelocityErrorThreshold =
+		ConvertDistanceToUnreal<double>(NativeParameters.velocityErrorThreshold);
+	Parameters.AngularVelocityErrorThreshold =
+		ConvertAngleToUnreal<double>(NativeParameters.angularVelocityErrorThreshold);
+	return Parameters;
 }
 
 void FDistributedApplicationBarrier::SetStartCompletedCallback(

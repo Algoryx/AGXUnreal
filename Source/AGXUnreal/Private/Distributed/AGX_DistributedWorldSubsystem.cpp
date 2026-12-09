@@ -70,6 +70,7 @@ void UAGX_DistributedWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 
 	if (Barrier.Initialize(*Simulation->GetNative(), Scenario->ZenohEndpoint))
 	{
+		Barrier.SetDeadReckoningParameters(Scenario->DeadReckoning);
 		Barrier.SetStartCompletedCallback(
 			FAGXDistributedStartCompletedCallback::CreateUObject(
 				this, &ThisClass::HandleStartCompleted));
