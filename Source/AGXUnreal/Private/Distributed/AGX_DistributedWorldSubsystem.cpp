@@ -515,11 +515,13 @@ FAGXDistributedSpawnEntityResult UAGX_DistributedWorldSubsystem::HandleSpawnEnti
 	}
 
 	const TSoftClassPtr<AActor>* Mapped = nullptr;
+	double SensorMargin = GetDefault<UAGX_DistributedAsset>()->SensorMargin;
 	for (const UAGX_DistributedAsset* Asset : Scenario->Assets)
 		if (Asset != nullptr &&
 			Asset->AssetPath.Equals(Event.AssetPath, ESearchCase::CaseSensitive))
 		{
 			Mapped = &Asset->ActorClass;
+			SensorMargin = Asset->SensorMargin;
 			break;
 		}
 	// A queued descriptor can resolve a locally requested asset even before the catalog is updated.
@@ -529,6 +531,7 @@ FAGXDistributedSpawnEntityResult UAGX_DistributedWorldSubsystem::HandleSpawnEnti
 				Pair.Value.AssetPath.Equals(Event.AssetPath, ESearchCase::CaseSensitive))
 			{
 				Mapped = &Pair.Value.Options.Asset->ActorClass;
+				SensorMargin = Pair.Value.Options.Asset->SensorMargin;
 				break;
 			}
 	if (Mapped == nullptr && Event.AssetId <= static_cast<uint64>(MAX_int64))
@@ -605,7 +608,9 @@ FAGXDistributedSpawnEntityResult UAGX_DistributedWorldSubsystem::HandleSpawnEnti
 		Event.EntityId, Event.AssetId, *Event.AssetPath, *Actor->GetName(),
 		*Event.Transform.ToHumanReadableString());
 
-	return CollectSpawnedEntityObjects(Event.EntityId, *Actor);
+	FAGXDistributedSpawnEntityResult Result = CollectSpawnedEntityObjects(Event.EntityId, *Actor);
+	Result.SensorMargin = SensorMargin;
+	return Result;
 }
 
 FAGXDistributedSpawnEntityResult UAGX_DistributedWorldSubsystem::CollectSpawnedEntityObjects(

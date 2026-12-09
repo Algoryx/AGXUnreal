@@ -295,9 +295,8 @@ void FUnrealApplicationLayer::instantiateAsset(
 		Collection->add(Body.GetNative()->Native.get());
 	}
 
-	// TODO distributed refactor: let the user configure this.
-	constexpr double SensorMargin = 2.0; // [m], matching the native distributed examples.
-	registerEntityAssembly(EntityId, AssetId, Collection.get(), SensorMargin);
+	registerEntityAssembly(
+		EntityId, AssetId, Collection.get(), ConvertDistanceToAGX(Result.SensorMargin));
 }
 
 void FUnrealApplicationLayer::processIncomingEntityUpdates(

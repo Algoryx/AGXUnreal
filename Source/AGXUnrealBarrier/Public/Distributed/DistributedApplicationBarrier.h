@@ -49,6 +49,9 @@ struct AGXUNREALBARRIER_API FAGXDistributedSpawnEntityResult
 	bool bSucceeded {false};
 	/** Each body must have a native representation before the callback returns. */
 	TArray<FRigidBodyBarrier> Bodies;
+
+	/** Margin added to the entity's bounding sphere for proximity detection [cm]. */
+	double SensorMargin {0.0};
 };
 
 /** Invoked synchronously on the game thread while processing a new native entity. */
