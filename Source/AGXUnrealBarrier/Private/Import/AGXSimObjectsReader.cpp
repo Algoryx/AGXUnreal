@@ -81,6 +81,7 @@
 
 // Standard library includes.
 #include <memory>
+#include <utility>
 
 namespace
 {
@@ -703,11 +704,11 @@ namespace
 		if (VisualsMapper == nullptr)
 			return;
 
-		TMap<FGuid, FOpenPLXMaterialBarrier>& MaterialOverrides =
-			OutSimObjects.GetPLXMaterialOverrides();
+		auto MaterialOverrides = std::make_shared<FOpenPLXMaterialOverridesRef>();
+		MaterialOverrides->Context = Result.context();
+
 		const auto& MappedMaterials = VisualsMapper->getMappedMaterials();
-		MaterialOverrides.Reserve(
-			MaterialOverrides.Num() + static_cast<int32>(MappedMaterials.size()));
+		MaterialOverrides->Materials.Reserve(static_cast<int32>(MappedMaterials.size()));
 
 		for (const auto& Pair : MappedMaterials)
 		{
@@ -717,10 +718,14 @@ namespace
 				continue;
 
 			const FGuid RenderMaterialGuid = Convert(RenderMaterial->getUuid());
-			MaterialOverrides.Add(
+			MaterialOverrides->Materials.Add(
 				RenderMaterialGuid,
-				FOpenPLXMaterialBarrier(std::make_shared<FOpenPLXMaterialRef>(OpenPLXMaterial)));
+				FOpenPLXMaterialBarrier(std::make_shared<FOpenPLXMaterialRef>(
+					OpenPLXMaterial, MaterialOverrides->Context)));
 		}
+
+		OutSimObjects.GetPLXMaterialOverrides() =
+			FOpenPLXMaterialOverrides(std::move(MaterialOverrides));
 	}
 }
 

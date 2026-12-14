@@ -2,6 +2,9 @@
 
 #pragma once
 
+// AGX Dynamics for Unreal includes.
+#include "OpenPLX/OpenPLXMaterialBarrier.h"
+
 // OpenPLX includes.
 #include "BeginAGXIncludes.h"
 #include "openplx/HeapControlInterface.h"
@@ -21,6 +24,11 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+namespace openplx::Core::Api
+{
+	class OpenPlxContext;
+}
 
 struct FHeapControlInterfacePtr
 {
@@ -98,11 +106,29 @@ struct FOpenPLXModelDataArray
 
 struct FOpenPLXMaterialRef
 {
+	// Keep a weak pointer to the Context so that we can detect when an OpenPLX Material
+	// accidentally outlives the OpenPlxContext that holds the texture data.
+	std::weak_ptr<const openplx::Core::Api::OpenPlxContext> Context;
+
 	std::shared_ptr<openplx::Physics::Optics::Material> Native;
 
 	FOpenPLXMaterialRef() = default;
-	FOpenPLXMaterialRef(std::shared_ptr<openplx::Physics::Optics::Material> InNative)
-		: Native(std::move(InNative))
+	FOpenPLXMaterialRef(
+		std::shared_ptr<openplx::Physics::Optics::Material> InNative,
+		std::weak_ptr<const openplx::Core::Api::OpenPlxContext> InContext)
+		: Context(std::move(InContext))
+		, Native(std::move(InNative))
 	{
 	}
+};
+
+struct FOpenPLXMaterialOverridesRef
+{
+	// The context must be kept alive for as long as we have Materials because the Material can
+	// contain textures, and the texture data can be owned by the Context.
+	std::shared_ptr<const openplx::Core::Api::OpenPlxContext> Context;
+
+	// Keyed by the GUID of the AGX render material being overridden, and the value is the
+	// corresponding OpenPLX Visual Material that will replace the AGX RenderMaterial.
+	TMap<FGuid, FOpenPLXMaterialBarrier> Materials;
 };

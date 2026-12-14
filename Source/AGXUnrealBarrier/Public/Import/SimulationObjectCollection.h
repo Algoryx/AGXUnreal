@@ -145,8 +145,8 @@ public:
 	TArray<FOpenPLX_Output>& GetOpenPLXOutputs();
 	const TArray<FOpenPLX_Output>& GetOpenPLXOutputs() const;
 
-	TMap<FGuid, FOpenPLXMaterialBarrier>& GetPLXMaterialOverrides();
-	const TMap<FGuid, FOpenPLXMaterialBarrier>& GetPLXMaterialOverrides() const;
+	FOpenPLXMaterialOverrides& GetPLXMaterialOverrides();
+	const FOpenPLXMaterialOverrides& GetPLXMaterialOverrides() const;
 
 	TArray<FCableBarrier>& GetCables();
 	const TArray<FCableBarrier>& GetCables() const;
@@ -194,7 +194,7 @@ private:
 
 	TArray<FOpenPLX_Input> PLXInputs;
 	TArray<FOpenPLX_Output> PLXOutputs;
-	TMap<FGuid, FOpenPLXMaterialBarrier> PLXMaterialOverrides;
+	FOpenPLXMaterialOverrides PLXMaterialOverrides;
 
 	FString ModelName;
 };

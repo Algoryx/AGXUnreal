@@ -349,7 +349,8 @@ namespace AGX_ShapeComponent_helpers
 		// Render Material to improve visuals.
 		if (!IsSensor)
 		{
-			if (FOpenPLXMaterialBarrier* PLXOverride = Context.PLXMaterialOverrides.Find(MGuid))
+			if (const FOpenPLXMaterialBarrier* PLXOverride =
+					Context.PLXMaterialOverrides.GetMaterials().Find(MGuid))
 			{
 				if (PLXOverride->HasNative())
 				{

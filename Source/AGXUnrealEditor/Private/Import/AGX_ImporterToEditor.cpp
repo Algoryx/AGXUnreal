@@ -949,7 +949,7 @@ namespace AGX_ImporterToEditor_helpers
 	void ImportOriginalOpenPLXTextures(FAGX_ImportContext& Context)
 	{
 		for (const TPair<FGuid, FOpenPLXMaterialBarrier>& MaterialOverride :
-			 Context.PLXMaterialOverrides)
+			 Context.PLXMaterialOverrides.GetMaterials())
 		{
 			const FOpenPLXMaterialBarrier& MaterialBarrier = MaterialOverride.Value;
 			ImportOriginalTexture(MaterialBarrier.GetBaseColorTextureData(), Context);
