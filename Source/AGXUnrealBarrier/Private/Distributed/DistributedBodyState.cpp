@@ -28,7 +28,7 @@
 
 namespace
 {
-	constexpr size_t HeaderSize = 8 + 3 * 8;
+	constexpr size_t BodyStateHeaderSize = 8 + 3 * 8;
 	constexpr size_t BodySize = 3 * 2 + 4 * 2 + 6 * 4;
 	constexpr double PositionScale = 1000.0;
 	constexpr double RotationScale = 32767.0;
@@ -40,7 +40,7 @@ bool AGX_DistributedBodyState::Decode(
 	const std::vector<uint8_t>& Data, std::vector<FBodyState>& OutStates)
 {
 	OutStates.clear();
-	if (Data.size() < HeaderSize)
+	if (Data.size() < BodyStateHeaderSize)
 		return false;
 
 	size_t Offset = 0;
@@ -89,7 +89,7 @@ bool AGX_DistributedBodyState::Decode(
 	const uint64_t Count = ReadUint64();
 	// Bound allocation by the minimum record size without overflowing Count * BodySize.
 	if (Count > std::numeric_limits<int32_t>::max() ||
-		Count > (Data.size() - HeaderSize) / BodySize)
+		Count > (Data.size() - BodyStateHeaderSize) / BodySize)
 		return false;
 
 	agx::Vec3 ReferencePosition;
@@ -154,7 +154,7 @@ bool AGX_DistributedBodyState::Encode(
 			return false;
 	}
 	OutData.clear();
-	OutData.reserve(HeaderSize + Bodies.size() * BodySize);
+	OutData.reserve(BodyStateHeaderSize + Bodies.size() * BodySize);
 	auto WriteUint16 = [&OutData](uint16_t Value)
 	{
 		OutData.push_back(static_cast<uint8_t>(Value >> 8));
@@ -240,7 +240,7 @@ bool AGX_DistributedBodyState::Encode(
 bool FTestUtilities::TestDistributedIncomingBodyState(FString& OutError)
 {
 	// Explicit wire values, independent of the outgoing serializer.
-	std::vector<uint8_t> Bytes(HeaderSize + 2 * BodySize, 0);
+	std::vector<uint8_t> Bytes(BodyStateHeaderSize + 2 * BodySize, 0);
 	Bytes[7] = 2;
 	auto SetWord = [&Bytes](size_t Offset, uint64_t Value, size_t Size)
 	{
