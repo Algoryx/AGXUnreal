@@ -6,14 +6,17 @@
 #include "AGX_LogCategory.h"
 #include "AGX_RigidBodyComponent.h"
 #include "AGX_Simulation.h"
-#include "Distributed/AGX_DistributedScenarioAsset.h"
 #include "Distributed/AGX_DistributedAsset.h"
-#include "Distributed/AGX_DistributedSpawnBubbleComponent.h"
+#include "Distributed/AGX_DistributedScenarioAsset.h"
 #include "Distributed/AGX_DistributedSettings.h"
+#include "Distributed/AGX_DistributedSpawnBubbleComponent.h"
 #include "Distributed/OpenPLX_DistributedSignalRerouter.h"
 #include "OpenPLX/OpenPLX_Inputs.h"
 #include "OpenPLX/OpenPLX_SignalHandlerComponent.h"
 #include "Utilities/OpenPLX_Utilities.h"
+#include "Vehicle/AGX_TrackComponent.h"
+#include "Vehicle/AGX_TrackEnums.h"
+#include "Vehicle/TrackBarrier.h"
 
 // Unreal Engine includes.
 #include "Engine/World.h"
@@ -70,6 +73,7 @@ void UAGX_DistributedWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 
 	if (Barrier.Initialize(*Simulation->GetNative(), Scenario->ZenohEndpoint))
 	{
+		Simulation->EnsureStepperCreated();
 		Barrier.SetDeadReckoningParameters(Scenario->DeadReckoning);
 		Barrier.SetStartCompletedCallback(
 			FAGXDistributedStartCompletedCallback::CreateUObject(
@@ -633,6 +637,33 @@ FAGXDistributedSpawnEntityResult UAGX_DistributedWorldSubsystem::CollectSpawnedE
 		}
 		Result.Bodies.Add(*NativeBody);
 	}
+
+	TArray<UAGX_TrackComponent*> Tracks;
+	Actor.GetComponents<UAGX_TrackComponent>(Tracks, true);
+	for (UAGX_TrackComponent* Track : Tracks)
+	{
+		const FTrackBarrier* NativeTrack = Track->GetOrCreateNative();
+		if (NativeTrack == nullptr || !NativeTrack->HasNative())
+		{
+			EntityErrors.Add(
+				EntityId,
+				FString::Printf(
+					TEXT("Track '%s' has no AGX Dynamics representation."), *Track->GetName()));
+			return {};
+		}
+		if (NativeTrack->GetTrackImplementation() != EAGX_TrackImplementation::Default ||
+			!NativeTrack->GetChassis().HasNative())
+		{
+			EntityErrors.Add(
+				EntityId, FString::Printf(
+							  TEXT(
+								  "Track '%s' needs the Default implementation and a valid chassis "
+								  "for AGX Distributed."),
+							  *Track->GetName()));
+			return {};
+		}
+		Result.Tracks.Add(NativeTrack);
+	}
 	Result.bSucceeded = true;
 	return Result;
 }
@@ -784,7 +815,8 @@ FGuid UAGX_DistributedWorldSubsystem::QueueSpawn(
 	check(IsInGameThread());
 	if (bShutdownRequested)
 	{
-		UE_LOG(LogAGX, Warning, TEXT("Cannot queue distributed spawn: shutdown has been requested."));
+		UE_LOG(
+			LogAGX, Warning, TEXT("Cannot queue distributed spawn: shutdown has been requested."));
 		return FGuid();
 	}
 	if (Scenario == nullptr)
@@ -804,32 +836,43 @@ FGuid UAGX_DistributedWorldSubsystem::QueueSpawn(
 	}
 	if (Options.Asset->ActorClass.IsNull())
 	{
-		UE_LOG(LogAGX, Warning, TEXT("Cannot queue distributed spawn: the asset Actor class is not set."));
+		UE_LOG(
+			LogAGX, Warning,
+			TEXT("Cannot queue distributed spawn: the asset Actor class is not set."));
 		return FGuid();
 	}
 	if (Options.Transform.ContainsNaN())
 	{
-		UE_LOG(LogAGX, Warning, TEXT("Cannot queue distributed spawn: the transform contains non-finite values."));
+		UE_LOG(
+			LogAGX, Warning,
+			TEXT("Cannot queue distributed spawn: the transform contains non-finite values."));
 		return FGuid();
 	}
 	if (!Options.Transform.GetRotation().IsNormalized())
 	{
-		UE_LOG(LogAGX, Warning, TEXT("Cannot queue distributed spawn: the transform rotation is not normalized."));
+		UE_LOG(
+			LogAGX, Warning,
+			TEXT("Cannot queue distributed spawn: the transform rotation is not normalized."));
 		return FGuid();
 	}
 	if (!Options.Transform.GetScale3D().Equals(FVector::OneVector))
 	{
-		UE_LOG(LogAGX, Warning, TEXT("Cannot queue distributed spawn: the transform scale must be one."));
+		UE_LOG(
+			LogAGX, Warning,
+			TEXT("Cannot queue distributed spawn: the transform scale must be one."));
 		return FGuid();
 	}
 	if (!FMath::IsFinite(Options.TimeoutSeconds))
 	{
-		UE_LOG(LogAGX, Warning, TEXT("Cannot queue distributed spawn: the timeout must be finite."));
+		UE_LOG(
+			LogAGX, Warning, TEXT("Cannot queue distributed spawn: the timeout must be finite."));
 		return FGuid();
 	}
 	if (Options.TimeoutSeconds <= 0.0)
 	{
-		UE_LOG(LogAGX, Warning, TEXT("Cannot queue distributed spawn: the timeout must be greater than zero."));
+		UE_LOG(
+			LogAGX, Warning,
+			TEXT("Cannot queue distributed spawn: the timeout must be greater than zero."));
 		return FGuid();
 	}
 

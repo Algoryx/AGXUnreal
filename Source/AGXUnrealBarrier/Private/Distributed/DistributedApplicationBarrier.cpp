@@ -343,6 +343,7 @@ void FDistributedApplicationBarrier::TriggerAllProcessing()
 	Impl->Native->triggerSimulationAuthorityProcessing();
 	Impl->Native->triggerStaleDataProcessing();
 	Impl->Native->triggerSignalProcessing();
+	Impl->Native->triggerTrackStateProcessing();
 }
 
 void FDistributedApplicationBarrier::Poll(TArray<FAGXDistributedEvent>& OutEvents)

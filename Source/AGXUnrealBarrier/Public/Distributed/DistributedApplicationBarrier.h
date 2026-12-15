@@ -11,6 +11,7 @@
 #include <variant>
 
 class FSimulationBarrier;
+class FTrackBarrier;
 struct FAGX_DistributedDeadReckoningParameters;
 struct FOpenPLX_Input;
 
@@ -52,6 +53,8 @@ struct AGXUNREALBARRIER_API FAGXDistributedSpawnEntityResult
 
 	/** Margin added to the entity's bounding sphere for proximity detection [cm]. */
 	double SensorMargin {0.0};
+
+	TArray<const FTrackBarrier*> Tracks;
 };
 
 /** Invoked synchronously on the game thread while processing a new native entity. */

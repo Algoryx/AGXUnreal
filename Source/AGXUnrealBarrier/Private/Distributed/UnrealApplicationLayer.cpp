@@ -6,7 +6,9 @@
 #include "AGX_LogCategory.h"
 #include "BarrierOnly/AGXRefs.h"
 #include "BarrierOnly/AGXTypeConversions.h"
+#include "BarrierOnly/Vehicle/TrackRef.h"
 #include "Distributed/DistributedBodyState.h"
+#include "Vehicle/TrackBarrier.h"
 
 // Unreal Engine includes.
 #include "Misc/ScopeExit.h"
@@ -286,13 +288,18 @@ void FUnrealApplicationLayer::instantiateAsset(
 	if (!Result.bSucceeded)
 		return;
 
-	// These bodies already belong to the simulation. A Collection retains them without
-	// changing their frame hierarchy or adding them to the simulation again.
+	// The components already added these objects to the simulation.
+	// The Collection keeps references without changing their transform frames.
 	agxSDK::CollectionRef Collection = new agxSDK::Collection();
 	for (const FRigidBodyBarrier& Body : Result.Bodies)
 	{
 		check(Body.HasNative());
 		Collection->add(Body.GetNative()->Native.get());
+	}
+	for (const FTrackBarrier* Track : Result.Tracks)
+	{
+		check(Track != nullptr && Track->HasNative());
+		Collection->add(Track->GetNative()->Native.get());
 	}
 
 	registerEntityAssembly(
