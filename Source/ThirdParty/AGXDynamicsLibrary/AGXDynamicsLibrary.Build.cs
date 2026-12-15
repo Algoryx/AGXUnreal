@@ -234,6 +234,7 @@ public class AGXDynamicsLibrary : ModuleRules
 		Dictionary<string, LibSource> RuntimeLibFiles = new Dictionary<string, LibSource>();
 		RuntimeLibFiles.Add("agxCable", LibSource.AGX);
 		RuntimeLibFiles.Add("agxCore", LibSource.AGX);
+		RuntimeLibFiles.Add("agxDistributed", LibSource.AGX);
 		RuntimeLibFiles.Add("agxHydraulics", LibSource.AGX);
 		RuntimeLibFiles.Add("agxModel", LibSource.AGX);
 		RuntimeLibFiles.Add("agxPhysics", LibSource.AGX);
@@ -302,6 +303,7 @@ public class AGXDynamicsLibrary : ModuleRules
 		Dictionary<string, LibSource> LinkLibFiles = new Dictionary<string, LibSource>();
 		LinkLibFiles.Add("agxPhysics", LibSource.AGX);
 		LinkLibFiles.Add("agxCore", LibSource.AGX);
+		LinkLibFiles.Add("agxDistributed", LibSource.AGX);
 		LinkLibFiles.Add("agxHydraulics", LibSource.AGX);
 		LinkLibFiles.Add("agxSabre", LibSource.AGX);
 		LinkLibFiles.Add("agxSensor", LibSource.AGX);
@@ -394,6 +396,7 @@ public class AGXDynamicsLibrary : ModuleRules
 			Dictionary<string, LibSource> DelayLoadLibraries = new Dictionary<string, LibSource>();
 			DelayLoadLibraries.Add("agxPhysics", LibSource.AGX);
 			DelayLoadLibraries.Add("agxCore", LibSource.AGX);
+			DelayLoadLibraries.Add("agxDistributed", LibSource.AGX);
 			DelayLoadLibraries.Add("agxSabre", LibSource.AGX);
 			DelayLoadLibraries.Add("agxSensor", LibSource.AGX);
 			DelayLoadLibraries.Add("agxTerrain", LibSource.AGX);
