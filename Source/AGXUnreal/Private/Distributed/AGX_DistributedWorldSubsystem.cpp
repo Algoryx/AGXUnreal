@@ -28,6 +28,16 @@
 #include <type_traits>
 #include <variant>
 
+namespace
+{
+	void RecordEntityError(TMap<uint64, FString>& Errors, uint64 EntityId, const FString& Error)
+	{
+		check(IsInGameThread());
+		Errors.Add(EntityId, Error);
+		UE_LOG(LogAGX, Warning, TEXT("AGX Distributed entity %llu: %s"), EntityId, *Error);
+	}
+}
+
 bool UAGX_DistributedWorldSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 {
 	const UWorld* World = Cast<UWorld>(Outer);
@@ -501,10 +511,9 @@ FAGXDistributedSpawnEntityResult UAGX_DistributedWorldSubsystem::HandleSpawnEnti
 	}
 	if (Event.EntityId > static_cast<uint64>(MAX_int64))
 	{
-		EntityErrors.Add(Event.EntityId, TEXT("The entity ID exceeds the supported Unreal range."));
-		UE_LOG(
-			LogAGX, Error, TEXT("Cannot spawn distributed entity %llu: unsupported entity ID."),
-			Event.EntityId);
+		RecordEntityError(
+			EntityErrors, Event.EntityId,
+			TEXT("The entity ID exceeds the supported Unreal range."));
 		return {};
 	}
 
@@ -544,14 +553,11 @@ FAGXDistributedSpawnEntityResult UAGX_DistributedWorldSubsystem::HandleSpawnEnti
 		Mapped = Scenario->AssetBlueprints.Find(Event.AssetPath);
 	if (Mapped == nullptr || Mapped->IsNull())
 	{
-		EntityErrors.Add(
-			Event.EntityId, TEXT("No Unreal Actor class is mapped for this distributed asset."));
-		UE_LOG(
-			LogAGX, Error,
-			TEXT(
-				"AGX Distributed entity %llu cannot spawn asset %llu ('%s'): no Blueprint is "
-				"mapped."),
-			Event.EntityId, Event.AssetId, *Event.AssetPath);
+		RecordEntityError(
+			EntityErrors, Event.EntityId,
+			FString::Printf(
+				TEXT("No Unreal Actor class is mapped for asset %llu ('%s')."), Event.AssetId,
+				*Event.AssetPath));
 		return {};
 	}
 
@@ -559,14 +565,11 @@ FAGXDistributedSpawnEntityResult UAGX_DistributedWorldSubsystem::HandleSpawnEnti
 	UClass* ActorClass = MappedClass.LoadSynchronous();
 	if (ActorClass == nullptr)
 	{
-		EntityErrors.Add(
-			Event.EntityId, TEXT("The mapped Unreal Actor class could not be loaded."));
-		UE_LOG(
-			LogAGX, Error,
-			TEXT(
-				"AGX Distributed entity %llu cannot spawn asset %llu: Blueprint '%s' could not be "
-				"loaded."),
-			Event.EntityId, Event.AssetId, *MappedClass.ToString());
+		RecordEntityError(
+			EntityErrors, Event.EntityId,
+			FString::Printf(
+				TEXT("Blueprint '%s' could not be loaded for asset %llu ('%s')."),
+				*MappedClass.ToString(), Event.AssetId, *Event.AssetPath));
 		return {};
 	}
 
@@ -595,11 +598,13 @@ FAGXDistributedSpawnEntityResult UAGX_DistributedWorldSubsystem::HandleSpawnEnti
 		ActorSignalRerouters.Remove(PendingActor);
 		CachedSignalHandlers.Remove(PendingActor);
 		EntityActors.Remove(Event.EntityId);
-		EntityErrors.Add(Event.EntityId, TEXT("Unreal failed to create the entity Actor."));
-		UE_LOG(
-			LogAGX, Error,
-			TEXT("AGX Distributed entity %llu failed to spawn asset %llu as Blueprint '%s'."),
-			Event.EntityId, Event.AssetId, *MappedClass.ToString());
+		RecordEntityError(
+			EntityErrors, Event.EntityId,
+			FString::Printf(
+				TEXT(
+					"Unreal failed to create the entity Actor from Blueprint '%s' for asset %llu "
+					"('%s')."),
+				*MappedClass.ToString(), Event.AssetId, *Event.AssetPath));
 		return {};
 	}
 
@@ -631,8 +636,10 @@ FAGXDistributedSpawnEntityResult UAGX_DistributedWorldSubsystem::CollectSpawnedE
 		FRigidBodyBarrier* NativeBody = Body->GetOrCreateNative();
 		if (NativeBody == nullptr || !NativeBody->HasNative())
 		{
-			EntityErrors.Add(
-				EntityId, TEXT("A spawned rigid body has no AGX Dynamics representation."));
+			RecordEntityError(
+				EntityErrors, EntityId,
+				FString::Printf(
+					TEXT("Rigid body '%s' has no AGX Dynamics representation."), *Body->GetName()));
 			return {};
 		}
 		Result.Bodies.Add(*NativeBody);
@@ -645,8 +652,8 @@ FAGXDistributedSpawnEntityResult UAGX_DistributedWorldSubsystem::CollectSpawnedE
 		const FTrackBarrier* NativeTrack = Track->GetOrCreateNative();
 		if (NativeTrack == nullptr || !NativeTrack->HasNative())
 		{
-			EntityErrors.Add(
-				EntityId,
+			RecordEntityError(
+				EntityErrors, EntityId,
 				FString::Printf(
 					TEXT("Track '%s' has no AGX Dynamics representation."), *Track->GetName()));
 			return {};
@@ -654,12 +661,13 @@ FAGXDistributedSpawnEntityResult UAGX_DistributedWorldSubsystem::CollectSpawnedE
 		if (NativeTrack->GetTrackImplementation() != EAGX_TrackImplementation::Default ||
 			!NativeTrack->GetChassis().HasNative())
 		{
-			EntityErrors.Add(
-				EntityId, FString::Printf(
-							  TEXT(
-								  "Track '%s' needs the Default implementation and a valid chassis "
-								  "for AGX Distributed."),
-							  *Track->GetName()));
+			RecordEntityError(
+				EntityErrors, EntityId,
+				FString::Printf(
+					TEXT(
+						"Track '%s' needs the Default implementation and a valid chassis "
+						"for AGX Distributed."),
+					*Track->GetName()));
 			return {};
 		}
 		Result.Tracks.Add(NativeTrack);
