@@ -12,6 +12,7 @@
 #include "Shapes/RenderMaterial.h"
 #include "Shapes/TrimeshShapeBarrier.h"
 #include "Shapes/ShapeBarrier.h"
+#include "Utilities/AGX_ImportRuntimeUtilities.h"
 #include "Utilities/AGX_ObjectUtilities.h"
 
 // Unreal Engine includes.
@@ -48,31 +49,38 @@
 
 namespace
 {
-	FString CreateRenderMaterialName(const FString& BarrierName, const FGuid& Guid, UObject& Owner)
+	FString CreateRenderMaterialName(
+		const FString& BarrierName, const FGuid& Guid, UObject& Owner, FAGX_ImportContext* Context)
 	{
+		const FString CleanBarrierName =
+			FAGX_ImportRuntimeUtilities::RemoveModelNameFromBarrierName(BarrierName, Context);
 		const FString WantedName =
-			BarrierName.IsEmpty() ? FString::Printf(TEXT("MI_RenderMaterial_%s"), *Guid.ToString())
-								  : FString::Printf(TEXT("MI_%s"), *BarrierName);
+			CleanBarrierName.IsEmpty()
+				? FString::Printf(TEXT("MI_RenderMaterial_%s"), *Guid.ToString())
+				: FString::Printf(TEXT("MI_%s"), *CleanBarrierName);
 		return FAGX_ObjectUtilities::SanitizeAndMakeNameUnique(
 			&Owner, WantedName, UMaterialInterface::StaticClass());
 	}
 
-	FString CreateRenderMaterialName(const FAGX_RenderMaterial& MaterialBarrier, UObject& Owner)
+	FString CreateRenderMaterialName(
+		const FAGX_RenderMaterial& MaterialBarrier, UObject& Owner, FAGX_ImportContext* Context)
 	{
 		return CreateRenderMaterialName(
 			MaterialBarrier.Name.IsNone() ? TEXT("") : MaterialBarrier.Name.ToString(),
-			MaterialBarrier.Guid, Owner);
+			MaterialBarrier.Guid, Owner, Context);
 	}
 
-	FString CreateRenderMaterialName(const FOpenPLXMaterialBarrier& MaterialBarrier, UObject& Owner)
+	FString CreateRenderMaterialName(
+		const FOpenPLXMaterialBarrier& MaterialBarrier, UObject& Owner, FAGX_ImportContext* Context)
 	{
 		return CreateRenderMaterialName(
-			MaterialBarrier.GetName(), MaterialBarrier.GetGuid(), Owner);
+			MaterialBarrier.GetName(), MaterialBarrier.GetGuid(), Owner, Context);
 	}
 
 	UTexture2D* GetOrCreateTexture(
 		const FOpenPLXTextureData& TextureData, UObject& Owner, EOpenPLX_TextureUsage Usage,
-		TMap<FGuid, TObjectPtr<UTexture2D>>* Textures, bool bCreateRenderResource)
+		TMap<FGuid, TObjectPtr<UTexture2D>>* Textures, bool bCreateRenderResource,
+		FAGX_ImportContext* Context)
 	{
 		UTexture2D* Texture =
 			Textures != nullptr ? Textures->FindRef(TextureData.Guid).Get() : nullptr;
@@ -80,7 +88,7 @@ namespace
 			return Texture;
 
 		Texture = FOpenPLX_RenderUtilities::CreateTexture(
-			TextureData, Owner, Usage, bCreateRenderResource);
+			TextureData, Owner, Usage, bCreateRenderResource, Context);
 		if (Texture != nullptr && Textures != nullptr)
 			Textures->Add(TextureData.Guid, Texture);
 
@@ -107,10 +115,11 @@ namespace
 	}
 
 	UMaterialInterface* CreateRenderMaterialRuntime(
-		const FAGX_RenderMaterial& MaterialBarrier, UMaterial& Base, UObject& Owner)
+		const FAGX_RenderMaterial& MaterialBarrier, UMaterial& Base, UObject& Owner,
+		FAGX_ImportContext* Context)
 	{
 		auto Material = UMaterialInstanceDynamic::Create(&Base, &Owner);
-		Material->Rename(*CreateRenderMaterialName(MaterialBarrier, Owner));
+		Material->Rename(*CreateRenderMaterialName(MaterialBarrier, Owner, Context));
 
 		Material->ClearParameterValues();
 		if (MaterialBarrier.bHasDiffuse)
@@ -139,10 +148,11 @@ namespace
 
 #if WITH_EDITOR
 	UMaterialInterface* CreateRenderMaterialEditor(
-		const FAGX_RenderMaterial& MaterialBarrier, UMaterial& Base, UObject& Owner)
+		const FAGX_RenderMaterial& MaterialBarrier, UMaterial& Base, UObject& Owner,
+		FAGX_ImportContext* Context)
 	{
 		auto Material = NewObject<UMaterialInstanceConstant>(
-			&Owner, *CreateRenderMaterialName(MaterialBarrier, Owner));
+			&Owner, *CreateRenderMaterialName(MaterialBarrier, Owner, Context));
 		Material->SetParentEditorOnly(&Base);
 
 		Material->ClearParameterValuesEditorOnly();
@@ -177,10 +187,10 @@ namespace
 
 	UMaterialInterface* CreateRenderMaterialRuntime(
 		const FOpenPLXMaterialBarrier& MaterialBarrier, UMaterial& Base, UObject& Owner,
-		bool bCreateTextureRenderResources)
+		bool bCreateTextureRenderResources, FAGX_ImportContext* Context)
 	{
 		auto Material = UMaterialInstanceDynamic::Create(&Base, &Owner);
-		Material->Rename(*CreateRenderMaterialName(MaterialBarrier, Owner));
+		Material->Rename(*CreateRenderMaterialName(MaterialBarrier, Owner, Context));
 		SetMaskedBlendModeIfNeeded(*Material, MaterialBarrier);
 
 		auto SetVector =
@@ -196,16 +206,17 @@ namespace
 				Material->SetScalarParameterValue(ParameterName, Value.GetValue());
 		};
 
-		auto SetTexture = [&Material, &MaterialBarrier, &Owner, bCreateTextureRenderResources](
-							  const FName& ParameterName,
-							  const TOptional<FOpenPLXTextureData>& TextureData,
-							  EOpenPLX_TextureUsage Usage)
+		auto SetTexture =
+			[&Material, &MaterialBarrier, &Owner, bCreateTextureRenderResources, Context](
+				const FName& ParameterName, const TOptional<FOpenPLXTextureData>& TextureData,
+				EOpenPLX_TextureUsage Usage)
 		{
 			if (!TextureData.IsSet())
 				return;
 
 			UTexture2D* Texture = GetOrCreateTexture(
-				TextureData.GetValue(), Owner, Usage, nullptr, bCreateTextureRenderResources);
+				TextureData.GetValue(), Owner, Usage, nullptr, bCreateTextureRenderResources,
+				Context);
 			if (Texture != nullptr)
 				Material->SetTextureParameterValue(ParameterName, Texture);
 			else
@@ -242,10 +253,11 @@ namespace
 #if WITH_EDITOR
 	UMaterialInterface* CreateRenderMaterialEditor(
 		const FOpenPLXMaterialBarrier& MaterialBarrier, UMaterial& Base, UObject& Owner,
-		TMap<FGuid, TObjectPtr<UTexture2D>>* Textures, bool bCreateTextureRenderResources)
+		TMap<FGuid, TObjectPtr<UTexture2D>>* Textures, bool bCreateTextureRenderResources,
+		FAGX_ImportContext* Context)
 	{
 		auto Material = NewObject<UMaterialInstanceConstant>(
-			&Owner, *CreateRenderMaterialName(MaterialBarrier, Owner));
+			&Owner, *CreateRenderMaterialName(MaterialBarrier, Owner, Context));
 		Material->SetParentEditorOnly(&Base);
 		Material->ClearParameterValuesEditorOnly();
 		SetMaskedBlendModeIfNeeded(*Material, MaterialBarrier);
@@ -270,7 +282,7 @@ namespace
 		};
 
 		auto SetTexture =
-			[&Material, &MaterialBarrier, &Owner, Textures, bCreateTextureRenderResources](
+			[&Material, &MaterialBarrier, &Owner, Textures, bCreateTextureRenderResources, Context](
 				const FName& ParameterName, const TOptional<FOpenPLXTextureData>& TextureData,
 				EOpenPLX_TextureUsage Usage)
 		{
@@ -278,7 +290,8 @@ namespace
 				return;
 
 			UTexture2D* Texture = GetOrCreateTexture(
-				TextureData.GetValue(), Owner, Usage, Textures, bCreateTextureRenderResources);
+				TextureData.GetValue(), Owner, Usage, Textures, bCreateTextureRenderResources,
+				Context);
 			if (Texture != nullptr)
 			{
 				Material->SetTextureParameterValueEditorOnly(
@@ -3069,31 +3082,33 @@ bool AGX_MeshUtilities::HasRenderDataMesh(const FShapeBarrier& Shape)
 }
 
 UMaterialInterface* AGX_MeshUtilities::CreateRenderMaterial(
-	const FAGX_RenderMaterial& MaterialBarrier, UMaterial* Base, UObject& Owner)
+	const FAGX_RenderMaterial& MaterialBarrier, UMaterial* Base, UObject& Owner,
+	FAGX_ImportContext* Context)
 {
 	if (Base == nullptr)
 		return nullptr;
 
 #if WITH_EDITOR
-	return CreateRenderMaterialEditor(MaterialBarrier, *Base, Owner);
+	return CreateRenderMaterialEditor(MaterialBarrier, *Base, Owner, Context);
 #else
-	return CreateRenderMaterialRuntime(MaterialBarrier, *Base, Owner);
+	return CreateRenderMaterialRuntime(MaterialBarrier, *Base, Owner, Context);
 #endif
 }
 
 UMaterialInterface* AGX_MeshUtilities::CreateRenderMaterial(
 	const FOpenPLXMaterialBarrier& MaterialBarrier, UMaterial* Base, UObject& Owner,
-	TMap<FGuid, TObjectPtr<UTexture2D>>* Textures, bool bCreateTextureRenderResources)
+	TMap<FGuid, TObjectPtr<UTexture2D>>* Textures, bool bCreateTextureRenderResources,
+	FAGX_ImportContext* Context)
 {
 	if (Base == nullptr || !MaterialBarrier.HasNative())
 		return nullptr;
 
 #if WITH_EDITOR
 	return CreateRenderMaterialEditor(
-		MaterialBarrier, *Base, Owner, Textures, bCreateTextureRenderResources);
+		MaterialBarrier, *Base, Owner, Textures, bCreateTextureRenderResources, Context);
 #else
 	return CreateRenderMaterialRuntime(
-		MaterialBarrier, *Base, Owner, bCreateTextureRenderResources);
+		MaterialBarrier, *Base, Owner, bCreateTextureRenderResources, Context);
 #endif
 }
 

@@ -44,6 +44,7 @@ class UStaticMesh;
 class UStaticMeshComponent;
 class UTexture2D;
 
+struct FAGX_ImportContext;
 struct FAGX_RenderMaterial;
 struct FAGX_SimpleMeshTriangle;
 struct FTrimeshShapeBarrier;
@@ -528,9 +529,11 @@ public:
 	 * If in editor, this function creates a UMaterialInstanceConstant, otherwise a
 	 * UMaterialInstanceDynamic. If Base is nullptr, this functions returns nullptr. This function
 	 * supports runtime usage.
+	 * If Context is set, the root model name is removed from the material name.
 	 */
 	static UMaterialInterface* CreateRenderMaterial(
-		const FAGX_RenderMaterial& MaterialBarrier, UMaterial* Base, UObject& Owner);
+		const FAGX_RenderMaterial& MaterialBarrier, UMaterial* Base, UObject& Owner,
+		FAGX_ImportContext* Context = nullptr);
 
 	/**
 	 * Creates a new material instance based on the given OpenPLX material barrier and
@@ -542,11 +545,12 @@ public:
 	 * with CPU-side texture data only and UpdateResource is not called. This is useful for
 	 * temporary import objects that will be promoted to assets later.
 	 * This function supports runtime usage.
+	 * If Context is set, the root model name is removed from material and texture names.
 	 */
 	static UMaterialInterface* CreateRenderMaterial(
 		const FOpenPLXMaterialBarrier& MaterialBarrier, UMaterial* Base, UObject& Owner,
 		TMap<FGuid, TObjectPtr<UTexture2D>>* Textures = nullptr,
-		bool bCreateTextureRenderResources = true);
+		bool bCreateTextureRenderResources = true, FAGX_ImportContext* Context = nullptr);
 
 	/**
 	 * Returns the base (AGX) render material.
