@@ -13,6 +13,19 @@
 
 class AActor;
 class UAGX_DistributedAsset;
+class UStaticMesh;
+
+USTRUCT(BlueprintType)
+struct AGXUNREAL_API FAGX_DistributedPassiveAssetSwap
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passive Asset Swap")
+	TSoftObjectPtr<UStaticMesh> StaticMesh;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passive Asset Swap")
+	TSoftClassPtr<AActor> ActorClass;
+};
 
 /** Project-authored settings for joining an externally managed AGX Distributed scenario. */
 UCLASS(BlueprintType)
@@ -36,6 +49,11 @@ public:
 	/** Local mappings for all assets this client may receive. Network registration is lazy. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Assets")
 	TArray<TObjectPtr<UAGX_DistributedAsset>> Assets;
+
+	/// Used by AGX_DistributedPassiveAssetSwapComponent in the NatEnv project.
+	/// Remove this if that did not pan out.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Static Asset Swaps")
+	TArray<FAGX_DistributedPassiveAssetSwap> StaticAssetSwaps;
 
 	/** Shared namespace for authored placement keys; must agree on all clients. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Assets")
