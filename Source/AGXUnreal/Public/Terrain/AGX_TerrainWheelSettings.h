@@ -28,12 +28,12 @@ public:
 	UAGX_TerrainWheelSettings() = default;
 
 	/**
-	 * Longitudinal velocity threshold used by the slip-ratio dead-band [cm/s].
-	 * The slip ratio is clamped to zero when both |vX| and |omegaY * radius| are below their
-	 * respective thresholds.
+	 * Threshold for the longitudinal wheel velocity expressed as |vX| / radius [deg/s].
+	 * The slip ratio is clamped to zero when both this and the axle angular-velocity threshold are
+	 * below their respective thresholds.
 	 */
 	UPROPERTY(EditAnywhere, Category = "AGX Terrain Wheel Settings")
-	double SlipRatioVxAngularEquivalentThreshold {1.745};
+	double SlipRatioVxAngularEquivalentThreshold {1.0};
 
 	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
 	void SetSlipRatioVxAngularEquivalentThreshold(double InThreshold);
@@ -42,11 +42,11 @@ public:
 	double GetSlipRatioVxAngularEquivalentThreshold() const;
 
 	/**
-	 * Tangential surface-speed threshold used by the slip-ratio dead-band [cm/s].
-	 * This corresponds to |omegaY * radius| in the slip-ratio logic.
+	 * Threshold for the wheel axle angular velocity magnitude |omegaY| [deg/s] used by the
+	 * slip-ratio dead-band.
 	 */
 	UPROPERTY(EditAnywhere, Category = "AGX Terrain Wheel Settings")
-	double SlipRatioOmegaYThreshold {1.745};
+	double SlipRatioOmegaYThreshold {1.0};
 
 	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
 	void SetSlipRatioOmegaYThreshold(double InThreshold);
@@ -55,13 +55,13 @@ public:
 	double GetSlipRatioOmegaYThreshold() const;
 
 	/**
-	 * Minimum velocity scale used to smooth slip-ratio computation [cm/s].
+	 * Minimum angular velocity scale used to smooth slip-ratio computation [deg/s].
 	 *
 	 * At very low wheel speeds this value is used to attenuate the slip-ratio expression
 	 * to improve numerical stability close to standstill.
 	 */
 	UPROPERTY(EditAnywhere, Category = "AGX Terrain Wheel Settings")
-	double SlipRatioSmoothingAngularSpeed {1.745};
+	double SlipRatioSmoothingAngularSpeed {1.0};
 
 	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
 	void SetSlipRatioSmoothingAngularSpeed(double InSpeed);
@@ -106,7 +106,7 @@ public:
 	 * This can be useful when a simplified or more stable trailing-edge estimate is desired.
 	 */
 	UPROPERTY(EditAnywhere, Category = "AGX Terrain Wheel Settings")
-	bool bEnableComputeRearAngleFromFrontAngle {true};
+	bool bEnableComputeRearAngleFromFrontAngle {false};
 
 	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
 	void SetEnableComputeRearAngleFromFrontAngle(bool InEnable);
@@ -147,6 +147,195 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
 	bool GetEnableAGXDebugRendering() const;
+
+	/**
+	 * Determines whether force values are transformed from the force reference plane frame to the
+	 * force feedback plane frame before being used as constraint-force limits.
+	 */
+	UPROPERTY(EditAnywhere, Category = "AGX Terrain Wheel Settings")
+	bool bEnableForceFrameTransformation {true};
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	void SetEnableForceFrameTransformation(bool InEnable);
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	bool GetEnableForceFrameTransformation() const;
+
+	/**
+	 * Determines whether sampling modes for dependent Terrain Wheel regression planes are
+	 * automatically selected from the force feedback height field sampling mode. When disabled,
+	 * each plane uses its individually configured sampling mode.
+	 */
+	UPROPERTY(EditAnywhere, Category = "AGX Terrain Wheel Settings", AdvancedDisplay)
+	bool bEnableForceFeedbackBasedTerrainSamplingModes {true};
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	void SetEnableForceFeedbackBasedTerrainSamplingModes(bool InEnable);
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	bool GetEnableForceFeedbackBasedTerrainSamplingModes() const;
+
+	/**
+	 * Terrain height data used when calculating the force feedback plane. Live samples the current,
+	 * potentially deformed Terrain. Cached samples the moving local Terrain-height cache.
+	 */
+	UPROPERTY(EditAnywhere, Category = "AGX Terrain Wheel Settings", AdvancedDisplay)
+	EAGX_TerrainWheelSamplingMode ForceFeedbackHeightFieldSamplingMode {
+		EAGX_TerrainWheelSamplingMode::Live};
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	void SetForceFeedbackHeightFieldSamplingMode(EAGX_TerrainWheelSamplingMode InMode);
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	EAGX_TerrainWheelSamplingMode GetForceFeedbackHeightFieldSamplingMode() const;
+
+	/**
+	 * Terrain height data used when calculating the front angle plane. Live samples the current,
+	 * potentially deformed Terrain. Cached samples the moving local Terrain-height cache.
+	 * The value of this property is only used when EnableForceFeedbackBasedTerrainSamplingModes is
+	 * false.
+	 */
+	UPROPERTY(
+		EditAnywhere, Category = "AGX Terrain Wheel Settings", AdvancedDisplay,
+		Meta = (EditCondition = "!bEnableForceFeedbackBasedTerrainSamplingModes"))
+	EAGX_TerrainWheelSamplingMode FrontAnglePlaneSamplingMode {
+		EAGX_TerrainWheelSamplingMode::Live};
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	void SetFrontAnglePlaneSamplingMode(EAGX_TerrainWheelSamplingMode InMode);
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	EAGX_TerrainWheelSamplingMode GetFrontAnglePlaneSamplingMode() const;
+
+	/**
+	 * Terrain height data used when calculating the rear angle plane. Live samples the current,
+	 * potentially deformed Terrain. Cached samples the moving local Terrain-height cache.
+	 * The value of this property is only used when EnableForceFeedbackBasedTerrainSamplingModes is
+	 * false.
+	 */
+	UPROPERTY(
+		EditAnywhere, Category = "AGX Terrain Wheel Settings", AdvancedDisplay,
+		Meta = (EditCondition = "!bEnableForceFeedbackBasedTerrainSamplingModes"))
+	EAGX_TerrainWheelSamplingMode RearAnglePlaneSamplingMode {
+		EAGX_TerrainWheelSamplingMode::Live};
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	void SetRearAnglePlaneSamplingMode(EAGX_TerrainWheelSamplingMode InMode);
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	EAGX_TerrainWheelSamplingMode GetRearAnglePlaneSamplingMode() const;
+
+	/**
+	 * Terrain height data used when calculating the force reference plane. Live samples the current,
+	 * potentially deformed Terrain. Cached samples the moving local Terrain-height cache.
+	 * The value of this property is only used when EnableForceFeedbackBasedTerrainSamplingModes is
+	 * false.
+	 */
+	UPROPERTY(
+		EditAnywhere, Category = "AGX Terrain Wheel Settings", AdvancedDisplay,
+		Meta = (EditCondition = "!bEnableForceFeedbackBasedTerrainSamplingModes"))
+	EAGX_TerrainWheelSamplingMode ForceReferencePlaneSamplingMode {
+		EAGX_TerrainWheelSamplingMode::Cached};
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	void SetForceReferencePlaneSamplingMode(EAGX_TerrainWheelSamplingMode InMode);
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	EAGX_TerrainWheelSamplingMode GetForceReferencePlaneSamplingMode() const;
+
+	/**
+	 * Terrain height data used when calculating the rear and front angle reference plane. Live
+	 * samples the current, potentially deformed Terrain. Cached samples the moving local
+	 * Terrain-height cache.
+	 * The value of this property is only used when EnableForceFeedbackBasedTerrainSamplingModes is
+	 * false.
+	 */
+	UPROPERTY(
+		EditAnywhere, Category = "AGX Terrain Wheel Settings", AdvancedDisplay,
+		Meta = (EditCondition = "!bEnableForceFeedbackBasedTerrainSamplingModes"))
+	EAGX_TerrainWheelSamplingMode RearAndFrontAngleReferencePlaneSamplingMode {
+		EAGX_TerrainWheelSamplingMode::Cached};
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	void SetRearAndFrontAngleReferencePlaneSamplingMode(EAGX_TerrainWheelSamplingMode InMode);
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	EAGX_TerrainWheelSamplingMode GetRearAndFrontAngleReferencePlaneSamplingMode() const;
+
+	/**
+	 * Terrain height data used when calculating the kinematic plane. Live samples the current,
+	 * potentially deformed Terrain. Cached samples the moving local Terrain-height cache.
+	 * The value of this property is only used when EnableForceFeedbackBasedTerrainSamplingModes is
+	 * false.
+	 */
+	UPROPERTY(
+		EditAnywhere, Category = "AGX Terrain Wheel Settings", AdvancedDisplay,
+		Meta = (EditCondition = "!bEnableForceFeedbackBasedTerrainSamplingModes"))
+	EAGX_TerrainWheelSamplingMode KinematicPlaneSamplingMode {
+		EAGX_TerrainWheelSamplingMode::Live};
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	void SetKinematicPlaneSamplingMode(EAGX_TerrainWheelSamplingMode InMode);
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	EAGX_TerrainWheelSamplingMode GetKinematicPlaneSamplingMode() const;
+
+	/**
+	 * Terrain height data used when calculating the deformation algorithm reference plane. Live
+	 * samples the current, potentially deformed Terrain. Cached samples the moving local
+	 * Terrain-height cache.
+	 * The value of this property is only used when EnableForceFeedbackBasedTerrainSamplingModes is
+	 * false.
+	 */
+	UPROPERTY(
+		EditAnywhere, Category = "AGX Terrain Wheel Settings", AdvancedDisplay,
+		Meta = (EditCondition = "!bEnableForceFeedbackBasedTerrainSamplingModes"))
+	EAGX_TerrainWheelSamplingMode DeformationAlgorithmReferencePlaneSamplingMode {
+		EAGX_TerrainWheelSamplingMode::Live};
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	void SetDeformationAlgorithmReferencePlaneSamplingMode(EAGX_TerrainWheelSamplingMode InMode);
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	EAGX_TerrainWheelSamplingMode GetDeformationAlgorithmReferencePlaneSamplingMode() const;
+
+	/**
+	 * Determines whether rear and front contact angles are smoothed during changes in wheel
+	 * longitudinal direction.
+	 */
+	UPROPERTY(EditAnywhere, Category = "AGX Terrain Wheel Settings")
+	bool bEnableRearAndFrontAngleSmoothing {true};
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	void SetEnableRearAndFrontAngleSmoothing(bool InEnable);
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	bool GetEnableRearAndFrontAngleSmoothing() const;
+
+	/**
+	 * Characteristic angular speed controlling rear/front contact-angle smoothing [deg/s]. Must be
+	 * greater than zero.
+	 */
+	UPROPERTY(EditAnywhere, Category = "AGX Terrain Wheel Settings")
+	double RearAndFrontAngleSmoothingAngularSpeed {30.0};
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	void SetRearAndFrontAngleSmoothingAngularSpeed(double InSpeed);
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	double GetRearAndFrontAngleSmoothingAngularSpeed() const;
+
+	/**
+	 * Determines whether traction and rolling resistance coupling is enabled.
+	 */
+	UPROPERTY(EditAnywhere, Category = "AGX Terrain Wheel Settings", AdvancedDisplay)
+	bool bEnableTractionRollingResistanceCoupling {false};
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	void SetEnableTractionRollingResistanceCoupling(bool InEnable);
+
+	UFUNCTION(BlueprintCallable, Category = "AGX Terrain Wheel Settings")
+	bool GetEnableTractionRollingResistanceCoupling() const;
 
 	/*
 	 * The import Guid of this Asset. Only used by the AGX Dynamics for Unreal import system.

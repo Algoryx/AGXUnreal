@@ -28,6 +28,7 @@ class UAGX_LidarModelParameters;
 class UAGX_LensDistortionBase;
 class UAGX_MergeSplitThresholdsBase;
 class UAGX_ShapeMaterial;
+class UAGX_TerrainWheelDeformationProperties;
 class UAGX_TerrainWheelSettings;
 class UAGX_TrackInternalMergeProperties;
 class UAGX_TrackProperties;
@@ -118,6 +119,7 @@ public:
 	static FString GetImportLidarModelParametersDirectoryName();
 	static FString GetImportCameraDirectoryName();
 	static FString GetImportSteeringParametersDirectoryName();
+	static FString GetImportTerrainWheelDeformationPropertiesDirectoryName();
 	static FString GetImportTerrainWheelSettingsDirectoryName();
 	static FString GetImportTrackPropertiesDirectoryName();
 	static FString GetImportTrackMergePropertiesDirectoryName();

@@ -113,6 +113,137 @@ bool UAGX_TerrainWheelSettings::GetEnableAGXDebugRendering() const
 	AGX_ASSET_GETTER_BOOL(EnableAGXDebugRendering);
 }
 
+void UAGX_TerrainWheelSettings::SetEnableForceFrameTransformation(bool InEnable)
+{
+	AGX_ASSET_SETTER_BOOL(EnableForceFrameTransformation, InEnable);
+}
+
+bool UAGX_TerrainWheelSettings::GetEnableForceFrameTransformation() const
+{
+	AGX_ASSET_GETTER_BOOL(EnableForceFrameTransformation);
+}
+
+void UAGX_TerrainWheelSettings::SetEnableForceFeedbackBasedTerrainSamplingModes(bool InEnable)
+{
+	AGX_ASSET_SETTER_BOOL(EnableForceFeedbackBasedTerrainSamplingModes, InEnable);
+}
+
+bool UAGX_TerrainWheelSettings::GetEnableForceFeedbackBasedTerrainSamplingModes() const
+{
+	AGX_ASSET_GETTER_BOOL(EnableForceFeedbackBasedTerrainSamplingModes);
+}
+
+void UAGX_TerrainWheelSettings::SetForceFeedbackHeightFieldSamplingMode(
+	EAGX_TerrainWheelSamplingMode InMode)
+{
+	AGX_ASSET_SETTER(ForceFeedbackHeightFieldSamplingMode, InMode);
+}
+
+EAGX_TerrainWheelSamplingMode
+UAGX_TerrainWheelSettings::GetForceFeedbackHeightFieldSamplingMode() const
+{
+	AGX_ASSET_GETTER(ForceFeedbackHeightFieldSamplingMode);
+}
+
+void UAGX_TerrainWheelSettings::SetFrontAnglePlaneSamplingMode(
+	EAGX_TerrainWheelSamplingMode InMode)
+{
+	AGX_ASSET_SETTER(FrontAnglePlaneSamplingMode, InMode);
+}
+
+EAGX_TerrainWheelSamplingMode UAGX_TerrainWheelSettings::GetFrontAnglePlaneSamplingMode() const
+{
+	AGX_ASSET_GETTER(FrontAnglePlaneSamplingMode);
+}
+
+void UAGX_TerrainWheelSettings::SetRearAnglePlaneSamplingMode(
+	EAGX_TerrainWheelSamplingMode InMode)
+{
+	AGX_ASSET_SETTER(RearAnglePlaneSamplingMode, InMode);
+}
+
+EAGX_TerrainWheelSamplingMode UAGX_TerrainWheelSettings::GetRearAnglePlaneSamplingMode() const
+{
+	AGX_ASSET_GETTER(RearAnglePlaneSamplingMode);
+}
+
+void UAGX_TerrainWheelSettings::SetForceReferencePlaneSamplingMode(
+	EAGX_TerrainWheelSamplingMode InMode)
+{
+	AGX_ASSET_SETTER(ForceReferencePlaneSamplingMode, InMode);
+}
+
+EAGX_TerrainWheelSamplingMode
+UAGX_TerrainWheelSettings::GetForceReferencePlaneSamplingMode() const
+{
+	AGX_ASSET_GETTER(ForceReferencePlaneSamplingMode);
+}
+
+void UAGX_TerrainWheelSettings::SetRearAndFrontAngleReferencePlaneSamplingMode(
+	EAGX_TerrainWheelSamplingMode InMode)
+{
+	AGX_ASSET_SETTER(RearAndFrontAngleReferencePlaneSamplingMode, InMode);
+}
+
+EAGX_TerrainWheelSamplingMode
+UAGX_TerrainWheelSettings::GetRearAndFrontAngleReferencePlaneSamplingMode() const
+{
+	AGX_ASSET_GETTER(RearAndFrontAngleReferencePlaneSamplingMode);
+}
+
+void UAGX_TerrainWheelSettings::SetKinematicPlaneSamplingMode(
+	EAGX_TerrainWheelSamplingMode InMode)
+{
+	AGX_ASSET_SETTER(KinematicPlaneSamplingMode, InMode);
+}
+
+EAGX_TerrainWheelSamplingMode UAGX_TerrainWheelSettings::GetKinematicPlaneSamplingMode() const
+{
+	AGX_ASSET_GETTER(KinematicPlaneSamplingMode);
+}
+
+void UAGX_TerrainWheelSettings::SetDeformationAlgorithmReferencePlaneSamplingMode(
+	EAGX_TerrainWheelSamplingMode InMode)
+{
+	AGX_ASSET_SETTER(DeformationAlgorithmReferencePlaneSamplingMode, InMode);
+}
+
+EAGX_TerrainWheelSamplingMode
+UAGX_TerrainWheelSettings::GetDeformationAlgorithmReferencePlaneSamplingMode() const
+{
+	AGX_ASSET_GETTER(DeformationAlgorithmReferencePlaneSamplingMode);
+}
+
+void UAGX_TerrainWheelSettings::SetEnableRearAndFrontAngleSmoothing(bool InEnable)
+{
+	AGX_ASSET_SETTER_BOOL(EnableRearAndFrontAngleSmoothing, InEnable);
+}
+
+bool UAGX_TerrainWheelSettings::GetEnableRearAndFrontAngleSmoothing() const
+{
+	AGX_ASSET_GETTER_BOOL(EnableRearAndFrontAngleSmoothing);
+}
+
+void UAGX_TerrainWheelSettings::SetRearAndFrontAngleSmoothingAngularSpeed(double InSpeed)
+{
+	AGX_ASSET_SETTER(RearAndFrontAngleSmoothingAngularSpeed, InSpeed);
+}
+
+double UAGX_TerrainWheelSettings::GetRearAndFrontAngleSmoothingAngularSpeed() const
+{
+	AGX_ASSET_GETTER(RearAndFrontAngleSmoothingAngularSpeed);
+}
+
+void UAGX_TerrainWheelSettings::SetEnableTractionRollingResistanceCoupling(bool InEnable)
+{
+	AGX_ASSET_SETTER_BOOL(EnableTractionRollingResistanceCoupling, InEnable);
+}
+
+bool UAGX_TerrainWheelSettings::GetEnableTractionRollingResistanceCoupling() const
+{
+	AGX_ASSET_GETTER_BOOL(EnableTractionRollingResistanceCoupling);
+}
+
 void UAGX_TerrainWheelSettings::CommitToAsset()
 {
 	if (IsInstance())
@@ -170,6 +301,22 @@ void UAGX_TerrainWheelSettings::CopyFrom(const FTerrainWheelSettingsBarrier& Sou
 	bEnableComputeMaximumNormalStressAngleFromFrontAngle =
 		Source.GetEnableComputeMaximumNormalStressAngleFromFrontAngle();
 	bEnableAGXDebugRendering = Source.GetEnableAGXDebugRendering();
+	bEnableForceFrameTransformation = Source.GetEnableForceFrameTransformation();
+	bEnableForceFeedbackBasedTerrainSamplingModes =
+		Source.GetEnableForceFeedbackBasedTerrainSamplingModes();
+	ForceFeedbackHeightFieldSamplingMode = Source.GetForceFeedbackHeightFieldSamplingMode();
+	FrontAnglePlaneSamplingMode = Source.GetFrontAnglePlaneSamplingMode();
+	RearAnglePlaneSamplingMode = Source.GetRearAnglePlaneSamplingMode();
+	ForceReferencePlaneSamplingMode = Source.GetForceReferencePlaneSamplingMode();
+	RearAndFrontAngleReferencePlaneSamplingMode =
+		Source.GetRearAndFrontAngleReferencePlaneSamplingMode();
+	KinematicPlaneSamplingMode = Source.GetKinematicPlaneSamplingMode();
+	DeformationAlgorithmReferencePlaneSamplingMode =
+		Source.GetDeformationAlgorithmReferencePlaneSamplingMode();
+	bEnableRearAndFrontAngleSmoothing = Source.GetEnableRearAndFrontAngleSmoothing();
+	RearAndFrontAngleSmoothingAngularSpeed = Source.GetRearAndFrontAngleSmoothingAngularSpeed();
+	bEnableTractionRollingResistanceCoupling =
+		Source.GetEnableTractionRollingResistanceCoupling();
 }
 
 void UAGX_TerrainWheelSettings::CopyFrom(const UAGX_TerrainWheelSettings* Source)
@@ -186,6 +333,21 @@ void UAGX_TerrainWheelSettings::CopyFrom(const UAGX_TerrainWheelSettings* Source
 	bEnableComputeMaximumNormalStressAngleFromFrontAngle =
 		Source->bEnableComputeMaximumNormalStressAngleFromFrontAngle;
 	bEnableAGXDebugRendering = Source->bEnableAGXDebugRendering;
+	bEnableForceFrameTransformation = Source->bEnableForceFrameTransformation;
+	bEnableForceFeedbackBasedTerrainSamplingModes =
+		Source->bEnableForceFeedbackBasedTerrainSamplingModes;
+	ForceFeedbackHeightFieldSamplingMode = Source->ForceFeedbackHeightFieldSamplingMode;
+	FrontAnglePlaneSamplingMode = Source->FrontAnglePlaneSamplingMode;
+	RearAnglePlaneSamplingMode = Source->RearAnglePlaneSamplingMode;
+	ForceReferencePlaneSamplingMode = Source->ForceReferencePlaneSamplingMode;
+	RearAndFrontAngleReferencePlaneSamplingMode =
+		Source->RearAndFrontAngleReferencePlaneSamplingMode;
+	KinematicPlaneSamplingMode = Source->KinematicPlaneSamplingMode;
+	DeformationAlgorithmReferencePlaneSamplingMode =
+		Source->DeformationAlgorithmReferencePlaneSamplingMode;
+	bEnableRearAndFrontAngleSmoothing = Source->bEnableRearAndFrontAngleSmoothing;
+	RearAndFrontAngleSmoothingAngularSpeed = Source->RearAndFrontAngleSmoothingAngularSpeed;
+	bEnableTractionRollingResistanceCoupling = Source->bEnableTractionRollingResistanceCoupling;
 	ImportGuid = Source->ImportGuid;
 }
 
@@ -304,6 +466,22 @@ void UAGX_TerrainWheelSettings::UpdateNativeProperties()
 	NativeBarrier.SetEnableComputeMaximumNormalStressAngleFromFrontAngle(
 		bEnableComputeMaximumNormalStressAngleFromFrontAngle);
 	NativeBarrier.SetEnableAGXDebugRendering(bEnableAGXDebugRendering);
+	NativeBarrier.SetEnableForceFrameTransformation(bEnableForceFrameTransformation);
+	NativeBarrier.SetForceFeedbackHeightFieldSamplingMode(ForceFeedbackHeightFieldSamplingMode);
+	NativeBarrier.SetFrontAnglePlaneSamplingMode(FrontAnglePlaneSamplingMode);
+	NativeBarrier.SetRearAnglePlaneSamplingMode(RearAnglePlaneSamplingMode);
+	NativeBarrier.SetForceReferencePlaneSamplingMode(ForceReferencePlaneSamplingMode);
+	NativeBarrier.SetRearAndFrontAngleReferencePlaneSamplingMode(
+		RearAndFrontAngleReferencePlaneSamplingMode);
+	NativeBarrier.SetKinematicPlaneSamplingMode(KinematicPlaneSamplingMode);
+	NativeBarrier.SetDeformationAlgorithmReferencePlaneSamplingMode(
+		DeformationAlgorithmReferencePlaneSamplingMode);
+	NativeBarrier.SetEnableForceFeedbackBasedTerrainSamplingModes(
+		bEnableForceFeedbackBasedTerrainSamplingModes);
+	NativeBarrier.SetEnableRearAndFrontAngleSmoothing(bEnableRearAndFrontAngleSmoothing);
+	NativeBarrier.SetRearAndFrontAngleSmoothingAngularSpeed(RearAndFrontAngleSmoothingAngularSpeed);
+	NativeBarrier.SetEnableTractionRollingResistanceCoupling(
+		bEnableTractionRollingResistanceCoupling);
 }
 
 void UAGX_TerrainWheelSettings::PostInitProperties()
@@ -336,6 +514,18 @@ void UAGX_TerrainWheelSettings::InitPropertyDispatcher()
 	AGX_ASSET_DEFAULT_DISPATCHER_BOOL(EnableComputeRearAngleFromFrontAngle);
 	AGX_ASSET_DEFAULT_DISPATCHER_BOOL(EnableComputeMaximumNormalStressAngleFromFrontAngle);
 	AGX_ASSET_DEFAULT_DISPATCHER_BOOL(EnableAGXDebugRendering);
+	AGX_ASSET_DEFAULT_DISPATCHER_BOOL(EnableForceFrameTransformation);
+	AGX_ASSET_DEFAULT_DISPATCHER_BOOL(EnableForceFeedbackBasedTerrainSamplingModes);
+	AGX_ASSET_DEFAULT_DISPATCHER(ForceFeedbackHeightFieldSamplingMode);
+	AGX_ASSET_DEFAULT_DISPATCHER(FrontAnglePlaneSamplingMode);
+	AGX_ASSET_DEFAULT_DISPATCHER(RearAnglePlaneSamplingMode);
+	AGX_ASSET_DEFAULT_DISPATCHER(ForceReferencePlaneSamplingMode);
+	AGX_ASSET_DEFAULT_DISPATCHER(RearAndFrontAngleReferencePlaneSamplingMode);
+	AGX_ASSET_DEFAULT_DISPATCHER(KinematicPlaneSamplingMode);
+	AGX_ASSET_DEFAULT_DISPATCHER(DeformationAlgorithmReferencePlaneSamplingMode);
+	AGX_ASSET_DEFAULT_DISPATCHER_BOOL(EnableRearAndFrontAngleSmoothing);
+	AGX_ASSET_DEFAULT_DISPATCHER(RearAndFrontAngleSmoothingAngularSpeed);
+	AGX_ASSET_DEFAULT_DISPATCHER_BOOL(EnableTractionRollingResistanceCoupling);
 }
 #endif // WITH_EDITOR
 

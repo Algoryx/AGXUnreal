@@ -3,6 +3,7 @@
 #include "Terrain/AGX_TerrainWheelComponent.h"
 
 // AGX Dynamics for Unreal includes.
+#include "AGX_CustomVersion.h"
 #include "AGX_LogCategory.h"
 #include "AGX_NativeOwnerInstanceData.h"
 #include "AGX_PropertyChangedDispatcher.h"
@@ -10,11 +11,15 @@
 #include "AGX_Simulation.h"
 #include "Import/AGX_ImportContext.h"
 #include "Shapes/AGX_CylinderShapeComponent.h"
+#include "Terrain/AGX_TerrainWheelDeformationProperties.h"
 #include "Terrain/AGX_TerrainWheelSettings.h"
 #include "Utilities/AGX_ImportRuntimeUtilities.h"
 #include "Utilities/AGX_NotificationUtilities.h"
 #include "Utilities/AGX_ObjectUtilities.h"
 #include "Utilities/AGX_StringUtilities.h"
+
+// Unreal Engine includes.
+#include "UObject/Package.h"
 
 #define LOCTEXT_NAMESPACE "AGX_TerrainWheelComponent"
 
@@ -42,6 +47,26 @@ namespace AGX_TerrainWheelComponent_helpers
 		FAGX_ImportRuntimeUtilities::OnAssetTypeCreated(*Settings, Context.SessionGuid);
 		Settings->CopyFrom(Barrier, &Context);
 		return Settings;
+	}
+
+	UAGX_TerrainWheelDeformationProperties* GetOrCreateTerrainWheelDeformationProperties(
+		const FTerrainWheelBarrier& Barrier, FAGX_ImportContext& Context)
+	{
+		FTerrainWheelDeformationPropertiesBarrier PropertiesBarrier =
+			Barrier.GetWheelDeformationProperties();
+		if (!PropertiesBarrier.HasNative())
+			return nullptr;
+
+		const FGuid Guid = PropertiesBarrier.GetGuid();
+		if (auto Existing = Context.TerrainWheelDeformationProperties.FindRef(Guid))
+			return Existing;
+
+		UAGX_TerrainWheelDeformationProperties* Properties =
+			NewObject<UAGX_TerrainWheelDeformationProperties>(
+				Context.Outer, NAME_None, RF_Public | RF_Standalone);
+		FAGX_ImportRuntimeUtilities::OnAssetTypeCreated(*Properties, Context.SessionGuid);
+		Properties->CopyFrom(Barrier, &Context);
+		return Properties;
 	}
 }
 
@@ -75,46 +100,48 @@ bool UAGX_TerrainWheelComponent::SetTerrainWheelSettings(
 	return true;
 }
 
-void UAGX_TerrainWheelComponent::SetTerrainDeformationEnabled(bool InEnable)
+bool UAGX_TerrainWheelComponent::SetTerrainWheelDeformationProperties(
+	UAGX_TerrainWheelDeformationProperties* InTerrainWheelDeformationProperties)
 {
-	bEnableTerrainDeformation = InEnable;
+	UAGX_TerrainWheelDeformationProperties* TerrainWheelDeformationPropertiesOrig =
+		TerrainWheelDeformationProperties;
+	TerrainWheelDeformationProperties = InTerrainWheelDeformationProperties;
+
+	if (!HasNative())
+	{
+		// Not in play, we are done.
+		return true;
+	}
+
+	// UpdateNativeTerrainWheelDeformationProperties is responsible to create an instance if none
+	// exists and do the asset/instance swap.
+	if (!UpdateNativeTerrainWheelDeformationProperties())
+	{
+		// Something went wrong, restore original TerrainWheelDeformationProperties.
+		TerrainWheelDeformationProperties = TerrainWheelDeformationPropertiesOrig;
+		return false;
+	}
+
+	return true;
+}
+
+UAGX_TerrainWheelDeformationProperties*
+UAGX_TerrainWheelComponent::GetTerrainWheelDeformationProperties() const
+{
+	return TerrainWheelDeformationProperties;
+}
+
+void UAGX_TerrainWheelComponent::SetNormalForceLimitDampingTermMultiplier(double InMultiplier)
+{
+	NormalForceLimitDampingTermMultiplier = InMultiplier;
 
 	if (HasNative())
-		NativeBarrier.SetEnableTerrainDeformation(InEnable);
+		NativeBarrier.SetNormalForceLimitDampingTermMultiplier(InMultiplier);
 }
 
-bool UAGX_TerrainWheelComponent::IsTerrainDeformationEnabled() const
+double UAGX_TerrainWheelComponent::GetNormalForceLimitDampingTermMultiplier() const
 {
-	if (HasNative())
-		return NativeBarrier.GetEnableTerrainDeformation();
-
-	return bEnableTerrainDeformation;
-}
-
-void UAGX_TerrainWheelComponent::SetTerrainDisplacementEnabled(bool InEnable)
-{
-	bEnableTerrainDisplacement = InEnable;
-
-	if (HasNative())
-		NativeBarrier.SetEnableTerrainDisplacement(InEnable);
-}
-
-bool UAGX_TerrainWheelComponent::IsTerrainDisplacementEnabled() const
-{
-	if (HasNative())
-		return NativeBarrier.GetEnableTerrainDisplacement();
-
-	return bEnableTerrainDisplacement;
-}
-
-void UAGX_TerrainWheelComponent::SetEnableTerrainDeformation(bool InEnable)
-{
-	SetTerrainDeformationEnabled(InEnable);
-}
-
-void UAGX_TerrainWheelComponent::SetEnableTerrainDisplacement(bool InEnable)
-{
-	SetTerrainDisplacementEnabled(InEnable);
+	return NormalForceLimitDampingTermMultiplier;
 }
 
 void UAGX_TerrainWheelComponent::CopyFrom(
@@ -130,6 +157,7 @@ void UAGX_TerrainWheelComponent::CopyFrom(
 
 	ImportGuid = Barrier.GetGuid();
 	ImportName = Barrier.GetName();
+	NormalForceLimitDampingTermMultiplier = Barrier.GetNormalForceLimitDampingTermMultiplier();
 
 	if (Context == nullptr || !Context->bStoreObjects)
 		return; // We are done.
@@ -146,6 +174,7 @@ void UAGX_TerrainWheelComponent::CopyFrom(
 	AGX_CHECK(!Context->TerrainWheels.Contains(ImportGuid));
 	Context->TerrainWheels.Add(ImportGuid, this);
 	TerrainWheelSettings = GetOrCreateTerrainWheelSettings(Barrier, *Context);
+	TerrainWheelDeformationProperties = GetOrCreateTerrainWheelDeformationProperties(Barrier, *Context);
 }
 
 void UAGX_TerrainWheelComponent::PostInitProperties()
@@ -161,6 +190,18 @@ void UAGX_TerrainWheelComponent::PostInitProperties()
 #if WITH_EDITOR
 	InitPropertyDispatcher();
 #endif
+}
+
+void UAGX_TerrainWheelComponent::Serialize(FArchive& Archive)
+{
+	Super::Serialize(Archive);
+	Archive.UsingCustomVersion(FAGX_CustomVersion::GUID);
+	if (ShouldUpgradeTo(Archive, FAGX_CustomVersion::TerrainWheelDeformationPropertiesAsset) &&
+		TerrainWheelDeformationProperties == nullptr)
+	{
+		TerrainWheelDeformationProperties =
+			GetOrCreateTerrainWheelDeformationPropertiesForOldTerrainWheel();
+	}
 }
 
 #if WITH_EDITOR
@@ -208,6 +249,16 @@ void UAGX_TerrainWheelComponent::BeginPlay()
 			FString::Printf(
 				TEXT("Unable to update TerrainWheelSettings for '%s' in '%s', Output Log may "
 					 "contain more information."),
+				*GetName(), *GetNameSafe(GetOwner())),
+			SNotificationItem::CS_Fail);
+	}
+
+	if (!UpdateNativeTerrainWheelDeformationProperties())
+	{
+		FAGX_NotificationUtilities::ShowNotification(
+			FString::Printf(
+				TEXT("Unable to update TerrainWheelDeformationProperties for '%s' in '%s', Output Log "
+						 "may contain more information."),
 				*GetName(), *GetNameSafe(GetOwner())),
 			SNotificationItem::CS_Fail);
 	}
@@ -338,9 +389,9 @@ void UAGX_TerrainWheelComponent::InitPropertyDispatcher()
 		return;
 	}
 
-	AGX_COMPONENT_DEFAULT_DISPATCHER_BOOL(EnableTerrainDeformation);
-	AGX_COMPONENT_DEFAULT_DISPATCHER_BOOL(EnableTerrainDisplacement);
+	AGX_COMPONENT_DEFAULT_DISPATCHER(TerrainWheelDeformationProperties);
 	AGX_COMPONENT_DEFAULT_DISPATCHER(TerrainWheelSettings);
+	AGX_COMPONENT_DEFAULT_DISPATCHER(NormalForceLimitDampingTermMultiplier);
 }
 
 bool UAGX_TerrainWheelComponent::CanEditChange(const FProperty* InProperty) const
@@ -449,13 +500,63 @@ void UAGX_TerrainWheelComponent::CreateNative()
 		return;
 	}
 
-	NativeBarrier.SetEnableTerrainDeformation(bEnableTerrainDeformation);
-	NativeBarrier.SetEnableTerrainDisplacement(bEnableTerrainDisplacement);
+	UpdateNativeTerrainWheelDeformationProperties();
 	UpdateNativeTerrainWheelSettings();
+	NativeBarrier.SetNormalForceLimitDampingTermMultiplier(NormalForceLimitDampingTermMultiplier);
 	NativeBarrier.SetName(!ImportName.IsEmpty() ? ImportName : GetName());
 
 	if (auto Sim = UAGX_Simulation::GetFrom(this))
 		Sim->Add(*this);
+}
+
+bool UAGX_TerrainWheelComponent::UpdateNativeTerrainWheelDeformationProperties()
+{
+	if (!HasNative())
+		return false;
+
+	if (TerrainWheelDeformationProperties == nullptr)
+	{
+		NativeBarrier.ResetWheelDeformationProperties();
+	}
+	else
+	{
+		UWorld* World = GetWorld();
+		UAGX_TerrainWheelDeformationProperties* Instance =
+			TerrainWheelDeformationProperties->GetOrCreateInstance(World);
+		check(Instance);
+
+		TerrainWheelDeformationProperties = Instance;
+
+		FTerrainWheelDeformationPropertiesBarrier* PropertiesBarrier = Instance->GetOrCreateNative();
+		check(PropertiesBarrier);
+		NativeBarrier.SetWheelDeformationProperties(*PropertiesBarrier);
+	}
+
+	return true;
+}
+
+UAGX_TerrainWheelDeformationProperties*
+UAGX_TerrainWheelComponent::GetOrCreateTerrainWheelDeformationPropertiesForOldTerrainWheel()
+{
+	FString ComponentName = GetName();
+	ComponentName.RemoveFromEnd(UActorComponent::ComponentTemplateNameSuffix);
+	const FString AssetName = FString::Printf(TEXT("AGX_TWDP_%s"), *ComponentName);
+	FString PackagePath = FString::Printf(TEXT("/Game/%s"), *AssetName);
+	if (auto Existing = FAGX_ObjectUtilities::GetAssetFromPath<UObject>(*PackagePath))
+		return Cast<UAGX_TerrainWheelDeformationProperties>(Existing);
+
+	// We have an old Terrain Wheel that did not have Terrain Wheel Deformation Properties.
+	// Create a new Terrain Wheel Deformation Properties asset, set its values and assign it to the
+	// Terrain Wheel.
+	UPackage* Package = CreatePackage(*PackagePath);
+	UAGX_TerrainWheelDeformationProperties* Properties =
+		NewObject<UAGX_TerrainWheelDeformationProperties>(Package, *AssetName, RF_Public | RF_Standalone);
+
+	Properties->bEnableTerrainDeformation = bEnableTerrainDeformation_DEPRECATED;
+	Properties->bEnableTerrainDisplacement = bEnableTerrainDisplacement_DEPRECATED;
+
+	Package->SetDirtyFlag(true);
+	return Properties;
 }
 
 bool UAGX_TerrainWheelComponent::UpdateNativeTerrainWheelSettings()

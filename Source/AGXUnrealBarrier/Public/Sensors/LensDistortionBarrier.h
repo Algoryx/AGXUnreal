@@ -26,6 +26,7 @@ struct AGXUNREALBARRIER_API FLensDistortionBarrier
 	/**
 	 * Calculate the distorted point in the normalized projection plane.
 	 * Input and output coordinates are dimensionless.
+	 * Returns NaN coordinates if the distorted ray cannot be projected onto the plane.
 	 */
 	FVector2D GetDistortedPoint(const FVector2D& Point) const;
 

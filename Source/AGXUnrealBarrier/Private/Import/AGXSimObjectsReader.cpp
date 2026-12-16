@@ -74,6 +74,7 @@
 #include <agxVehicle/Steering.h>
 #include <agxVehicle/Track.h>
 #include <agxVehicle/WheelJoint.h>
+#include <agxUtil/agxUtil.h>
 #include "EndAGXIncludes.h"
 
 // Unreal Engine inludes.
