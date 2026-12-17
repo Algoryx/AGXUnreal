@@ -16,14 +16,14 @@ class UAGX_DistributedAsset;
 class UStaticMesh;
 
 USTRUCT(BlueprintType)
-struct AGXUNREAL_API FAGX_DistributedPassiveAssetSwap
+struct AGXUNREAL_API FAGX_DistributedStaticMeshSwap
 {
 	GENERATED_BODY()
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passive Asset Swap")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Static Mesh Swap")
 	TSoftObjectPtr<UStaticMesh> StaticMesh;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passive Asset Swap")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Static Mesh Swap")
 	TSoftClassPtr<AActor> ActorClass;
 };
 
@@ -52,8 +52,8 @@ public:
 
 	/// Used by AGX_DistributedPassiveAssetSwapComponent in the NatEnv project.
 	/// Remove this if that did not pan out.
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Static Asset Swaps")
-	TArray<FAGX_DistributedPassiveAssetSwap> StaticAssetSwaps;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Static Mesh Swaps")
+	TArray<FAGX_DistributedStaticMeshSwap> StaticMeshSwaps;
 
 	/** Shared namespace for authored placement keys; must agree on all clients. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Assets")
