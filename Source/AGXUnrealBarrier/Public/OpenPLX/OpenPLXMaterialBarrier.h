@@ -3,6 +3,7 @@
 #pragma once
 
 // Unreal Engine includes.
+#include "Containers/Map.h"
 #include "CoreMinimal.h"
 #include "Misc/Optional.h"
 
@@ -11,6 +12,7 @@
 
 #include "OpenPLXMaterialBarrier.generated.h"
 
+struct FOpenPLXMaterialOverridesRef;
 struct FOpenPLXMaterialRef;
 
 USTRUCT(BlueprintType)
@@ -58,4 +60,23 @@ struct AGXUNREALBARRIER_API FOpenPLXMaterialBarrier
 
 private:
 	std::shared_ptr<FOpenPLXMaterialRef> NativeRef;
+};
+
+/**
+ * Material overrides from one OpenPLX import and the context that backs their textures.
+ * Keep this group alive when reading blob-backed textures from its materials.
+ */
+USTRUCT()
+struct AGXUNREALBARRIER_API FOpenPLXMaterialOverrides
+{
+	GENERATED_BODY()
+
+	FOpenPLXMaterialOverrides() = default;
+	explicit FOpenPLXMaterialOverrides(
+		std::shared_ptr<const FOpenPLXMaterialOverridesRef> InNativeRef);
+
+	const TMap<FGuid, FOpenPLXMaterialBarrier>& GetMaterials() const;
+
+private:
+	std::shared_ptr<const FOpenPLXMaterialOverridesRef> NativeRef;
 };

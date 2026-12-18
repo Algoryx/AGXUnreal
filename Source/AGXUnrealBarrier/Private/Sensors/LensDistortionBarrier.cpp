@@ -9,8 +9,13 @@
 
 // AGX Dynamics includes.
 #include "BeginAGXIncludes.h"
+#include <agx/Vec2.h>
+#include <agx/Vec3.h>
 #include <agxSensor/LensDistortion.h>
 #include "EndAGXIncludes.h"
+
+// Standard library includes.
+#include <limits>
 
 FLensDistortionBarrier::FLensDistortionBarrier()
 	: NativeRef(std::make_shared<FLensDistortionRef>())
@@ -49,5 +54,15 @@ void FLensDistortionBarrier::ReleaseNative()
 FVector2D FLensDistortionBarrier::GetDistortedPoint(const FVector2D& Point) const
 {
 	check(HasNative());
-	return Convert(NativeRef->Native->getDistortedPoint(Convert(Point)));
+
+	// AGX uses +X as the optical axis and (Y / X, Z / X) as image plane coordinates.
+	const agx::Vec3 Direction =
+		NativeRef->Native->getDistortedDirection(agx::Vec3(1.0, Point.X, Point.Y));
+	if (!FMath::IsFinite(Direction.x()) || Direction.x() <= 0.0)
+	{
+		const double NaN = std::numeric_limits<double>::quiet_NaN();
+		return FVector2D(NaN, NaN);
+	}
+
+	return Convert(agx::Vec2(Direction.y() / Direction.x(), Direction.z() / Direction.x()));
 }

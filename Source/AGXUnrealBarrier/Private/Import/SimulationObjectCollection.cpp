@@ -393,13 +393,12 @@ const TArray<FOpenPLX_Output>& FSimulationObjectCollection::GetOpenPLXOutputs() 
 	return PLXOutputs;
 }
 
-TMap<FGuid, FOpenPLXMaterialBarrier>& FSimulationObjectCollection::GetPLXMaterialOverrides()
+FOpenPLXMaterialOverrides& FSimulationObjectCollection::GetPLXMaterialOverrides()
 {
 	return PLXMaterialOverrides;
 }
 
-const TMap<FGuid, FOpenPLXMaterialBarrier>& FSimulationObjectCollection::GetPLXMaterialOverrides()
-	const
+const FOpenPLXMaterialOverrides& FSimulationObjectCollection::GetPLXMaterialOverrides() const
 {
 	return PLXMaterialOverrides;
 }

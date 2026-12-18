@@ -256,6 +256,7 @@ public class AGXDynamicsLibrary : ModuleRules
 		RuntimeLibFiles.Add("openplx-Urdf", LibSource.Dependencies);
 		RuntimeLibFiles.Add("openplx-Vehicles", LibSource.Dependencies);
 		RuntimeLibFiles.Add("openplx-Visuals", LibSource.Dependencies);
+		RuntimeLibFiles.Add("openplx-gltfplugin", LibSource.Dependencies);
 		RuntimeLibFiles.Add("openplx-urdfplugin", LibSource.Dependencies);
 		RuntimeLibFiles.Add("openplx-visualimportplugin", LibSource.Dependencies);
 		RuntimeLibFiles.Add("orocos*", LibSource.Dependencies);
@@ -316,6 +317,7 @@ public class AGXDynamicsLibrary : ModuleRules
 		LinkLibFiles.Add("openplx-Urdf", LibSource.Dependencies);
 		LinkLibFiles.Add("openplx-Vehicles", LibSource.Dependencies);
 		LinkLibFiles.Add("openplx-Visuals", LibSource.Dependencies);
+		LinkLibFiles.Add("openplx-gltfplugin", LibSource.Dependencies);
 		LinkLibFiles.Add("openplx-urdfplugin", LibSource.Dependencies);
 		LinkLibFiles.Add("openplx-visualimportplugin", LibSource.Dependencies);
 		LinkLibFiles.Add("hash-library", LibSource.Dependencies);

@@ -131,8 +131,9 @@ namespace AGX_Importer_helpers
 			{
 				UE_LOG(
 					LogAGX, Warning,
-					TEXT("Unable to import file '%s'. Log category LogAGX in the "
-						 "Output Log may contain more information."),
+					TEXT(
+						"Unable to import file '%s'. Log category LogAGX in the "
+						"Output Log may contain more information."),
 					*Settings.FilePath);
 			}
 
@@ -148,9 +149,10 @@ namespace AGX_Importer_helpers
 			}
 			case EAGX_ImportType::Urdf:
 			{
-				return CheckResult(FAGXSimObjectsReader::ReadUrdf(
-					Settings.FilePath, Settings.UrdfPackagePath, Settings.UrdfInitialJoints,
-					OutSimObjects));
+				return CheckResult(
+					FAGXSimObjectsReader::ReadUrdf(
+						Settings.FilePath, Settings.UrdfPackagePath, Settings.UrdfInitialJoints,
+						OutSimObjects));
 			}
 			case EAGX_ImportType::Plx:
 			{
@@ -250,8 +252,9 @@ namespace AGX_Importer_helpers
 			{
 				UE_LOG(
 					LogAGX, Error,
-					TEXT("Original OpenPLX Source File must NOT reside in '%s'. Do not store your "
-						 "original OpenPLX models in this directory."),
+					TEXT(
+						"Original OpenPLX Source File must NOT reside in '%s'. Do not store your "
+						"original OpenPLX models in this directory."),
 					*FOpenPLXUtilities::GetModelsDirectory());
 				return false;
 			}
@@ -320,10 +323,11 @@ namespace AGX_Importer_helpers
 		{
 			UE_LOG(
 				LogAGX, Warning,
-				TEXT("FAGX_Importer::AddComponent was given object '%s' with GUID '%s' which "
-					 "collides with a previous object GUID. The model is invalid and this object "
-					 "will not be "
-					 "imported."),
+				TEXT(
+					"FAGX_Importer::AddComponent was given object '%s' with GUID '%s' which "
+					"collides with a previous object GUID. The model is invalid and this object "
+					"will not be "
+					"imported."),
 				*Barrier.GetName(), *Guid.ToString());
 		}
 		else
@@ -369,7 +373,7 @@ FAGX_ImportResult UAGX_Importer::Import(const FAGX_ImportSettings& Settings)
 		return FAGX_ImportResult(EAGX_ImportResult::FatalError);
 
 	if (Settings.ImportType == EAGX_ImportType::Plx)
-		Context.PLXMaterialOverrides = SimObjects.GetPLXMaterialOverrides();
+		Context.PLXMaterialOverrides = MoveTemp(SimObjects.GetPLXMaterialOverrides());
 
 	Context.RootModelName = SimObjects.GetModelName();
 
@@ -403,8 +407,9 @@ EAGX_ImportResult UAGX_Importer::AddComponent(
 	{
 		UE_LOG(
 			LogAGX, Warning,
-			TEXT("FAGX_Importer::AddComponent called on given a barrier that does not have a "
-				 "Native. The Component will not be created."));
+			TEXT(
+				"FAGX_Importer::AddComponent called on given a barrier that does not have a "
+				"Native. The Component will not be created."));
 		return EAGX_ImportResult::RecoverableErrorsOccured;
 	}
 
@@ -435,8 +440,9 @@ EAGX_ImportResult UAGX_Importer::AddModelSourceComponent(AActor& Owner)
 	{
 		UE_LOG(
 			LogAGX, Warning,
-			TEXT("FAGX_Importer::AddModelSourceComponent called, but a ModelSourceComponent has "
-				 "already been added."));
+			TEXT(
+				"FAGX_Importer::AddModelSourceComponent called, but a ModelSourceComponent has "
+				"already been added."));
 		return EAGX_ImportResult::RecoverableErrorsOccured;
 	}
 
@@ -470,8 +476,9 @@ EAGX_ImportResult UAGX_Importer::AddContactMaterialRegistrarComponent(
 	{
 		UE_LOG(
 			LogAGX, Warning,
-			TEXT("FAGX_Importer::AddContactMaterialRegistrarComponent called, but a "
-				 "ContactMaterialRegistrarComponent has already been added."));
+			TEXT(
+				"FAGX_Importer::AddContactMaterialRegistrarComponent called, but a "
+				"ContactMaterialRegistrarComponent has already been added."));
 		return EAGX_ImportResult::RecoverableErrorsOccured;
 	}
 
@@ -490,8 +497,9 @@ EAGX_ImportResult UAGX_Importer::AddCollisionGroupDisablerComponent(
 	{
 		UE_LOG(
 			LogAGX, Warning,
-			TEXT("FAGX_Importer::AddCollisionGroupDisablerComponent called, but a "
-				 "CollisionGroupDisablerComponent has already been added."));
+			TEXT(
+				"FAGX_Importer::AddCollisionGroupDisablerComponent called, but a "
+				"CollisionGroupDisablerComponent has already been added."));
 		return EAGX_ImportResult::RecoverableErrorsOccured;
 	}
 
@@ -512,8 +520,9 @@ EAGX_ImportResult UAGX_Importer::AddObserverFrame(
 	{
 		UE_LOG(
 			LogAGX, Warning,
-			TEXT("FAGX_Importer::AddObserverFrame called for Observer Frame '%s' which does not "
-				 "belong to a Rigid Body. The Observer Frame will not be imported."),
+			TEXT(
+				"FAGX_Importer::AddObserverFrame called for Observer Frame '%s' which does not "
+				"belong to a Rigid Body. The Observer Frame will not be imported."),
 			*Frame.GetName());
 		return EAGX_ImportResult::RecoverableErrorsOccured;
 	}
@@ -523,8 +532,9 @@ EAGX_ImportResult UAGX_Importer::AddObserverFrame(
 	{
 		UE_LOG(
 			LogAGX, Warning,
-			TEXT("FAGX_Importer::AddObserverFrame called for Observer Frame '%s', but the "
-				 "owning Rigid Body could not be found. The Observer Frame will not be imported."),
+			TEXT(
+				"FAGX_Importer::AddObserverFrame called for Observer Frame '%s', but the "
+				"owning Rigid Body could not be found. The Observer Frame will not be imported."),
 			*Frame.GetName());
 		return EAGX_ImportResult::RecoverableErrorsOccured;
 	}
@@ -803,8 +813,9 @@ EAGX_ImportResult UAGX_Importer::AddComponents(
 			{
 				UE_LOG(
 					LogAGX, Warning,
-					TEXT("Unsupported Sensor '%s' encountered during import. It will not be "
-						 "imported."),
+					TEXT(
+						"Unsupported Sensor '%s' encountered during import. It will not be "
+						"imported."),
 					*Sensor.GetName());
 				Res |= EAGX_ImportResult::RecoverableErrorsOccured;
 			}
@@ -922,10 +933,11 @@ EAGX_ImportResult UAGX_Importer::AddIMU(const FSensorBarrier& Sensor, AActor& Ou
 	{
 		UE_LOG(
 			LogAGX, Warning,
-			TEXT("IMU sensor '%s' has more than one subsensor of the same type. This configuration "
-				 "is not supported and the IMU will not be imported. You may instead create "
-				 "several IMU sensors to ensure at most one subsensor of a certain type is used in "
-				 "each IMU sensor."),
+			TEXT(
+				"IMU sensor '%s' has more than one subsensor of the same type. This configuration "
+				"is not supported and the IMU will not be imported. You may instead create "
+				"several IMU sensors to ensure at most one subsensor of a certain type is used in "
+				"each IMU sensor."),
 			*IMU.GetName());
 		return EAGX_ImportResult::RecoverableErrorsOccured;
 	}
@@ -944,8 +956,9 @@ EAGX_ImportResult UAGX_Importer::AddSignalHandlerComponent(
 	{
 		UE_LOG(
 			LogAGX, Warning,
-			TEXT("FAGX_Importer::AddSignalHandlerComponent called, but an "
-				 "OpenPLX_SignalHandler has already been added."));
+			TEXT(
+				"FAGX_Importer::AddSignalHandlerComponent called, but an "
+				"OpenPLX_SignalHandler has already been added."));
 		return EAGX_ImportResult::RecoverableErrorsOccured;
 	}
 

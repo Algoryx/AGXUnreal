@@ -11,7 +11,6 @@
 #include "AGX_ImportContext.generated.h"
 
 struct FAGX_ImportSettings;
-struct FOpenPLXMaterialBarrier;
 
 class UAGX_CableComponent;
 class UAGX_CableProperties;
@@ -113,11 +112,9 @@ struct AGXUNREAL_API FAGX_ImportContext
 	UPROPERTY(Transient)
 	TMap<FGuid, TObjectPtr<UTexture2D>> Textures;
 
-	// This is a holder of material overrides coming from OpenPLX.
-	// Key is the GUID of a RenderMaterial in AGX, and the value is the
-	// corresponing OpenPLX Visual Material that will replace the AGX RenderMaterial.
+	// Holds the OpenPLX material overrides and keeps their texture data available.
 	UPROPERTY(Transient)
-	TMap<FGuid, FOpenPLXMaterialBarrier> PLXMaterialOverrides;
+	FOpenPLXMaterialOverrides PLXMaterialOverrides;
 
 	// For render meshes, the GUID is taken from the RenderData.
 	UPROPERTY(Transient)
