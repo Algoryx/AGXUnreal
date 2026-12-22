@@ -50,7 +50,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Assets")
 	TArray<TObjectPtr<UAGX_DistributedAsset>> Assets;
 
-	/// Used by AGX_DistributedPassiveAssetSwapComponent in the NatEnv project.
+	/// Used by AGX_DistributedNonPossessableAssetSwapComponent in the NatEnv project.
 	/// Remove this if that did not pan out.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Static Mesh Swaps")
 	TArray<FAGX_DistributedStaticMeshSwap> StaticMeshSwaps;
