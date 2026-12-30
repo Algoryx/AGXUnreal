@@ -6,6 +6,7 @@
 #include "Distributed/AGX_DistributedEnums.h"
 #include "Distributed/AGX_DistributedSpawnRequest.h"
 #include "Distributed/DistributedApplicationBarrier.h"
+#include "Misc/Optional.h"
 #include "Subsystems/WorldSubsystem.h"
 
 // Standard library includes.
@@ -36,6 +37,7 @@ struct FAGX_DistributedPendingSpawn
 	bool bAcknowledged {false};
 	bool bReleaseRequested {false};
 	bool bReleaseInFlight {false};
+	bool bRequiresSpawnedActor {true};
 };
 
 class UAGX_Simulation;
@@ -48,6 +50,12 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_FiveParams(
 DECLARE_DELEGATE_ThreeParams(FAGX_DistributedPossessionCallback, bool, AActor*, const FString&);
 DECLARE_DELEGATE_ThreeParams(
 	FAGX_DistributedSimulationAuthorityCallback, bool, AActor*, const FString&);
+
+struct AGXUNREAL_API FAGX_DistributedAssetRegistrationResult
+{
+	int64 AssetId {-1};
+	FString ErrorMessage;
+};
 
 /** World-facing entry point for an AGX Distributed client. */
 UCLASS()
@@ -68,6 +76,26 @@ public:
 		FAGX_DistributedSpawnCallback Callback = FAGX_DistributedSpawnCallback());
 	UFUNCTION(BlueprintCallable, Category = "AGX Distributed")
 	FGuid QueueEntitySpawn(const FAGX_DistributedSpawnOptions& Options);
+
+	/** Queue asset registration. An invalid GUID means the request was rejected.
+	 */
+	FGuid QueueAssetRegistration(const FString& AssetPath, EAGX_DistributedAssetType AssetType);
+
+	/** Consume a completed result. AssetId is -1 on failure. */
+	bool TryTakeAssetRegistrationResult(
+		FGuid RequestId, FAGX_DistributedAssetRegistrationResult& Result);
+
+	/** Discard this caller's request. A submitted registration may still finish. */
+	void CancelAssetRegistration(FGuid RequestId);
+
+	/** Request interest in an existing world placement. */
+	FGuid RequestEnsureEntity(int64 AssetId, const FTransform& Transform, const FString& ObjectKey);
+
+	/** Read a completed request. EntityId is -1 on failure. */
+	bool TryGetEnsureEntityResult(FGuid RequestId, int64& EntityId, FString& ErrorMessage) const;
+
+	void ReleaseEntityInterest(FGuid RequestId);
+
 	/** Cancel a pending request or release this caller's interest in a completed spawn. */
 	UFUNCTION(BlueprintCallable, Category = "AGX Distributed")
 	void ReleaseSpawn(FGuid RequestId);
@@ -136,6 +164,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "AGX Distributed")
 	bool RequestSimulationAuthority(int64 EntityId, bool bSimulate);
 
+	bool HasSimulationAuthority(int64 EntityId) const;
+	bool RegisterDynamicMeshReplacer(int64 EntityId, AActor& Replacer);
+	void UnregisterDynamicMeshReplacer(int64 EntityId, const AActor& Replacer);
+
 	/**
 	 * Request Actor simulation authority with one completion callback, without changing possession.
 	 * Returns an invalid ID if submission fails. Completion is delivered on a subsequent world
@@ -171,12 +203,23 @@ private:
 		FAGX_DistributedSimulationAuthorityCallback Callback;
 	};
 
+	struct FPendingAssetRegistration
+	{
+		FString AssetPath;
+		EAGX_DistributedAssetType AssetType {EAGX_DistributedAssetType::Possessable};
+		bool bSubmitted {false};
+		TOptional<FAGX_DistributedAssetRegistrationResult> Result;
+	};
+
+	void CollectDynamicMeshBodies(uint64 EntityId, TArray<FRigidBodyBarrier>& Bodies);
 	FString QualifyObjectKey(const FString& Key) const;
+	void ProcessAssetRegistrationRequests();
 	void ProcessSpawnRequests();
 	void CompleteSpawn(
 		FGuid RequestId, EAGX_DistributedSpawnState State, const FString& Error = FString());
 	void CompletePossession(const FAGXDistributedEvent& Event);
 	void CompleteSimulationAuthority(const FAGXDistributedEvent& Event);
+	TMap<FGuid, FPendingAssetRegistration> AssetRegistrationRequests;
 	TMap<FGuid, FPendingPossession> PossessionRequests;
 	TMap<FGuid, FPendingSimulationAuthority> SimulationAuthorityRequests;
 	UPROPERTY(Transient) TMap<FGuid, FAGX_DistributedPendingSpawn> SpawnRequests;
@@ -198,6 +241,7 @@ private:
 
 	// Actors are owned by the world. Do not keep destroyed entities alive.
 	TMap<uint64, TWeakObjectPtr<AActor>> EntityActors;
+	TMap<uint64, TWeakObjectPtr<AActor>> DynamicMeshReplacers;
 
 	TMap<TWeakObjectPtr<AActor>, TArray<TWeakObjectPtr<UOpenPLX_SignalHandlerComponent>>>
 		CachedSignalHandlers;

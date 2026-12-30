@@ -55,6 +55,9 @@ struct AGXUNREALBARRIER_API FAGXDistributedSpawnEntityResult
 	double SensorMargin {0.0};
 
 	TArray<const FTrackBarrier*> Tracks;
+
+	/** The application handles this entity's representation. */
+	bool bSkipAssemblyRegistration {false};
 };
 
 /** Invoked synchronously on the game thread while processing a new native entity. */
@@ -64,6 +67,9 @@ DECLARE_DELEGATE_RetVal_OneParam(
 
 /** Invoked by Poll on the game thread with the removed entity's ID. */
 DECLARE_DELEGATE_OneParam(FAGXDistributedRemoveEntityCallback, uint64);
+
+DECLARE_DELEGATE_TwoParams(
+	FAGXDistributedCollectBodiesCallback, uint64, TArray<FRigidBodyBarrier>&);
 
 enum class EAGXDistributedControlCommand : uint8
 {
@@ -104,6 +110,7 @@ public:
 	void SetRemoveEntityCallback(FAGXDistributedRemoveEntityCallback Callback);
 	void SetControlCommandCallback(FAGXDistributedControlCommandCallback Callback);
 	void SetApplySignalCallback(FAGXDistributedApplySignalCallback Callback);
+	void SetCollectBodiesCallback(FAGXDistributedCollectBodiesCallback Callback);
 	/** Start asynchronous connection and world loading from the game thread. */
 	void StartAndLoad(const FString& NodeIdentity = FString(), int32 StartTimeout = 60);
 	/** Attach or detach the native simulation synchronizer on the game thread. */
@@ -131,6 +138,7 @@ public:
 	bool RequestPossession(uint64 EntityId, bool bPossess, const FGuid& RequestId = FGuid());
 	/** True if this client currently possesses the entity. */
 	bool IsPossessed(uint64 EntityId) const;
+	bool HasSimulationAuthority(uint64 EntityId) const;
 	bool RequestSimulationAuthority(
 		uint64 EntityId, bool bSimulate, const FGuid& RequestId = FGuid());
 

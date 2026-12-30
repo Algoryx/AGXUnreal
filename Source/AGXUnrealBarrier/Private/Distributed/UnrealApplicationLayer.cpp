@@ -14,7 +14,9 @@
 #include "Misc/ScopeExit.h"
 
 // Standard library includes.
+#include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <cstddef>
 #include <exception>
 #include <stdexcept>
@@ -67,6 +69,13 @@ void FUnrealApplicationLayer::SetApplySignalCallback(FAGXDistributedApplySignalC
 {
 	check(IsInGameThread());
 	ApplySignalCallback = MoveTemp(Callback);
+}
+
+void FUnrealApplicationLayer::SetCollectBodiesCallback(
+	FAGXDistributedCollectBodiesCallback Callback)
+{
+	check(IsInGameThread());
+	CollectBodiesCallback = MoveTemp(Callback);
 }
 
 void FUnrealApplicationLayer::StartAndLoad(const FString& NodeIdentity, int32 StartTimeout)
@@ -218,16 +227,56 @@ void FUnrealApplicationLayer::serializeEntity(
 		return;
 
 	const auto& Bodies = getEntityBodies(EntityId);
-	if (Bodies.empty())
-		return;
+	if (!Bodies.empty() && !WriteBodyState(Bodies, Data))
+		throw std::runtime_error("Invalid distributed rigid-body state");
+}
 
+bool FUnrealApplicationLayer::isAssemblyFreeEntity(agxDistributed::EntityId EntityId) const
+{
+	check(IsInGameThread());
+	return EntitiesWithoutAssembly.Contains(EntityId.getId());
+}
+
+bool FUnrealApplicationLayer::serializeAssemblyFreeEntity(
+	agxDistributed::EntityId EntityId, agxDistributed::AssetDataUpdate& Data)
+{
+	check(IsInGameThread());
+	TArray<FRigidBodyBarrier> BodyBarriers;
+	CollectBodiesCallback.ExecuteIfBound(EntityId.getId(), BodyBarriers);
+	if (BodyBarriers.IsEmpty())
+		return false;
+
+	agx::RigidBodyRefVector Bodies;
+	Bodies.reserve(BodyBarriers.Num());
+	for (const FRigidBodyBarrier& Body : BodyBarriers)
+	{
+		if (!Body.HasNative() || Body.GetNative()->Native->getName().empty())
+			return false;
+		Bodies.push_back(Body.GetNative()->Native.get());
+	}
+	const auto CompareNames = [](const agx::RigidBodyRef& A, const agx::RigidBodyRef& B)
+	{ return std::strcmp(A->getName().c_str(), B->getName().c_str()); };
+	std::sort(
+		Bodies.begin(), Bodies.end(),
+		[&CompareNames](const auto& A, const auto& B) { return CompareNames(A, B) < 0; });
+	if (std::adjacent_find(
+			Bodies.begin(), Bodies.end(), [&CompareNames](const auto& A, const auto& B)
+			{ return CompareNames(A, B) == 0; }) != Bodies.end())
+		return false;
+
+	return WriteBodyState(Bodies, Data);
+}
+
+bool FUnrealApplicationLayer::WriteBodyState(
+	const agx::RigidBodyRefVector& Bodies, agxDistributed::AssetDataUpdate& Data)
+{
 	std::vector<uint8_t> Bytes;
 	if (!AGX_DistributedBodyState::Encode(Bodies, Bytes))
-		// Abort publication so invalid state does not advance AGX's prediction baseline.
-		throw std::runtime_error("Invalid distributed rigid-body state");
+		return false;
 
-	// Both the block map storage and the byte buffer must be allocated inside AGX.
+	Data.setUpdateMode(agxDistributed::AssetDataUpdate::Mode::Patch);
 	setAssetDataBlock(Data, AGX_DistributedBodyState::RigidBodyBlockId, Bytes.data(), Bytes.size());
+	return true;
 }
 
 void FUnrealApplicationLayer::applyControlCommand(agxDistributed::ControlCommand Command)
@@ -258,6 +307,8 @@ void FUnrealApplicationLayer::removeEntity(agxDistributed::EntityId EntityId)
 {
 	check(IsInGameThread());
 
+	EntitiesWithoutAssembly.Remove(EntityId.getId());
+
 	// Actor teardown may shut down the barrier and unbind the stored delegate.
 	const auto Callback = RemoveEntityCallback;
 	Callback.ExecuteIfBound(EntityId.getId());
@@ -287,6 +338,11 @@ void FUnrealApplicationLayer::instantiateAsset(
 	const FAGXDistributedSpawnEntityResult Result = SpawnEntityCallback.Execute(Event);
 	if (!Result.bSucceeded)
 		return;
+	if (Result.bSkipAssemblyRegistration)
+	{
+		EntitiesWithoutAssembly.Add(EntityId.getId());
+		return;
+	}
 
 	// The components already added these objects to the simulation.
 	// The Collection keeps references without changing their transform frames.
@@ -312,6 +368,9 @@ void FUnrealApplicationLayer::processIncomingEntityUpdates(
 	check(IsInGameThread());
 	for (const agxDistributed::EntityId EntityId : UpdatedEntities)
 	{
+		if (EntitiesWithoutAssembly.Contains(EntityId.getId()))
+			continue;
+
 		try
 		{
 			const auto& Bodies = getEntityBodies(EntityId);

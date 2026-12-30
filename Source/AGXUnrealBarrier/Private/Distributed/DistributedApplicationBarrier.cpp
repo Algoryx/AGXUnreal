@@ -311,6 +311,14 @@ void FDistributedApplicationBarrier::SetApplySignalCallback(
 		Impl->Native->SetApplySignalCallback(MoveTemp(Callback));
 }
 
+void FDistributedApplicationBarrier::SetCollectBodiesCallback(
+	FAGXDistributedCollectBodiesCallback Callback)
+{
+	check(IsInGameThread());
+	if (Impl->Native != nullptr)
+		Impl->Native->SetCollectBodiesCallback(MoveTemp(Callback));
+}
+
 void FDistributedApplicationBarrier::StartAndLoad(const FString& NodeIdentity, int32 StartTimeout)
 {
 	check(IsInGameThread());
@@ -683,6 +691,13 @@ bool FDistributedApplicationBarrier::IsPossessed(uint64 EntityId) const
 		   Impl->Native->isPossessed(agxDistributed::EntityId(EntityId));
 }
 
+bool FDistributedApplicationBarrier::HasSimulationAuthority(uint64 EntityId) const
+{
+	check(IsInGameThread());
+	return IsReady() && EntityId != MAX_uint64 &&
+		   Impl->Native->isSimulated(agxDistributed::EntityId(EntityId));
+}
+
 bool FDistributedApplicationBarrier::RequestSimulationAuthority(
 	uint64 EntityId, bool bSimulate, const FGuid& RequestId)
 {
@@ -784,6 +799,7 @@ void FDistributedApplicationBarrier::Shutdown()
 		Impl->Native->SetRemoveEntityCallback(FAGXDistributedRemoveEntityCallback());
 		Impl->Native->SetControlCommandCallback(FAGXDistributedControlCommandCallback());
 		Impl->Native->SetApplySignalCallback(FAGXDistributedApplySignalCallback());
+		Impl->Native->SetCollectBodiesCallback(FAGXDistributedCollectBodiesCallback());
 		Impl->Native->Shutdown();
 		Impl->Native = nullptr;
 	}

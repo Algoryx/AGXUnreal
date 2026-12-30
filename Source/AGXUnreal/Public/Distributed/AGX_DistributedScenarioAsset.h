@@ -20,10 +20,28 @@ struct AGXUNREAL_API FAGX_DistributedStaticMeshSwap
 {
 	GENERATED_BODY()
 
+	FAGX_DistributedStaticMeshSwap();
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Static Mesh Swap")
 	TSoftObjectPtr<UStaticMesh> StaticMesh;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Static Mesh Swap")
+	UPROPERTY(
+		EditAnywhere, BlueprintReadOnly, Category = "Static Mesh Swap",
+		meta = (MustImplement = "/Script/AGXUnreal.AGX_DistributedStaticMeshReplacer"))
+	TSoftClassPtr<AActor> ActorClass;
+};
+
+USTRUCT(BlueprintType)
+struct AGXUNREAL_API FAGX_DistributedDynamicMeshSwap
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dynamic Mesh Swap")
+	TSoftObjectPtr<UStaticMesh> StaticMesh;
+
+	UPROPERTY(
+		EditAnywhere, BlueprintReadOnly, Category = "Dynamic Mesh Swap",
+		meta = (MustImplement = "/Script/AGXUnreal.AGX_DistributedDynamicMeshReplacer"))
 	TSoftClassPtr<AActor> ActorClass;
 };
 
@@ -54,6 +72,11 @@ public:
 	/// Remove this if that did not pan out.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Static Mesh Swaps")
 	TArray<FAGX_DistributedStaticMeshSwap> StaticMeshSwaps;
+
+	/// Used by AGX_DistributedNonPossessableAssetSwapComponent in the NatEnv project.
+	/// Remove this if that did not pan out.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dynamic Mesh Swaps")
+	TArray<FAGX_DistributedDynamicMeshSwap> DynamicMeshSwaps;
 
 	/** Shared namespace for authored placement keys; must agree on all clients. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Assets")

@@ -7,6 +7,7 @@
 #include "AGX_RigidBodyComponent.h"
 #include "AGX_Simulation.h"
 #include "Distributed/AGX_DistributedAsset.h"
+#include "Distributed/AGX_DistributedDynamicMeshReplacer.h"
 #include "Distributed/AGX_DistributedScenarioAsset.h"
 #include "Distributed/AGX_DistributedSettings.h"
 #include "Distributed/AGX_DistributedSpawnBubbleComponent.h"
@@ -99,6 +100,9 @@ void UAGX_DistributedWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		Barrier.SetApplySignalCallback(
 			FAGXDistributedApplySignalCallback::CreateUObject(
 				this, &ThisClass::ApplyControlSignal));
+		Barrier.SetCollectBodiesCallback(
+			FAGXDistributedCollectBodiesCallback::CreateUObject(
+				this, &ThisClass::CollectDynamicMeshBodies));
 		UE_LOG(
 			LogAGX, Log, TEXT("Starting AGX Distributed client; endpoint: %s"),
 			Scenario->ZenohEndpoint.IsEmpty() ? TEXT("default discovery")
@@ -119,6 +123,11 @@ void UAGX_DistributedWorldSubsystem::Deinitialize()
 void UAGX_DistributedWorldSubsystem::ShutdownClient()
 {
 	bShutdownRequested = true;
+	for (auto& Entry : AssetRegistrationRequests)
+		Entry.Value.Result.Emplace(
+			FAGX_DistributedAssetRegistrationResult {
+				-1, TEXT("Distributed world is shutting down.")});
+
 	TArray<FGuid> RequestIds;
 	SpawnRequests.GetKeys(RequestIds);
 	for (FGuid Id : RequestIds)
@@ -141,6 +150,7 @@ void UAGX_DistributedWorldSubsystem::ShutdownClient()
 	bSimulationRunning = false;
 	Barrier.Shutdown();
 	EntityActors.Reset();
+	DynamicMeshReplacers.Reset();
 	ActorSignalRerouters.Reset();
 	CachedSignalHandlers.Reset();
 }
@@ -167,6 +177,7 @@ void UAGX_DistributedWorldSubsystem::Tick(float DeltaTime)
 		if (bShutdownRequested)
 			return;
 	}
+	ProcessAssetRegistrationRequests();
 	ProcessSpawnRequests();
 
 	if (bInitializationAttempted && !Barrier.IsReady() &&
@@ -259,6 +270,43 @@ bool UAGX_DistributedWorldSubsystem::RequestSimulationAuthority(int64 EntityId, 
 {
 	return EntityId >= 0 &&
 		   Barrier.RequestSimulationAuthority(static_cast<uint64>(EntityId), bSimulate);
+}
+
+bool UAGX_DistributedWorldSubsystem::HasSimulationAuthority(int64 EntityId) const
+{
+	return EntityId >= 0 && !bShutdownRequested &&
+		   Barrier.HasSimulationAuthority(static_cast<uint64>(EntityId));
+}
+
+bool UAGX_DistributedWorldSubsystem::RegisterDynamicMeshReplacer(int64 EntityId, AActor& Replacer)
+{
+	check(IsInGameThread());
+	if (EntityId < 0 || bShutdownRequested || RemovedEntityIds.Contains(EntityId))
+		return false;
+
+	auto& Registered = DynamicMeshReplacers.FindOrAdd(EntityId);
+	if (Registered.IsValid())
+		return Registered.Get() == &Replacer;
+
+	Registered = &Replacer;
+	return true;
+}
+
+void UAGX_DistributedWorldSubsystem::UnregisterDynamicMeshReplacer(
+	int64 EntityId, const AActor& Replacer)
+{
+	check(IsInGameThread());
+	if (const auto* Registered = DynamicMeshReplacers.Find(EntityId);
+		Registered != nullptr && Registered->Get() == &Replacer)
+		DynamicMeshReplacers.Remove(EntityId);
+}
+
+void UAGX_DistributedWorldSubsystem::CollectDynamicMeshBodies(
+	uint64 EntityId, TArray<FRigidBodyBarrier>& Bodies)
+{
+	if (const auto* Registered = DynamicMeshReplacers.Find(EntityId))
+		if (AActor* Replacer = Registered->Get())
+			IAGX_DistributedDynamicMeshReplacer::Execute_GetSimulationBodies(Replacer, Bodies);
 }
 
 bool UAGX_DistributedWorldSubsystem::TryGetActorPossession(
@@ -400,6 +448,22 @@ void UAGX_DistributedWorldSubsystem::HandleEvent(const FAGXDistributedEvent& Eve
 			}
 			break;
 		case EAGXDistributedEventType::AssetRegistrationResult:
+			if (FPendingAssetRegistration* Registration =
+					AssetRegistrationRequests.Find(Event.RequestId))
+			{
+				if (!Registration->Result.IsSet())
+				{
+					auto& Result = Registration->Result.Emplace();
+					if (Event.bAccepted && Event.AssetId <= static_cast<uint64>(MAX_int64))
+						Result.AssetId = static_cast<int64>(Event.AssetId);
+					else
+						Result.ErrorMessage =
+							Event.Message.IsEmpty()
+								? TEXT("World Manager did not return a valid asset ID.")
+								: Event.Message;
+				}
+				break;
+			}
 			if (auto* Request = SpawnRequests.Find(Event.RequestId))
 			{
 				// ProcessSpawnRequests owns deadline completion, even if a reply arrives late.
@@ -423,7 +487,25 @@ void UAGX_DistributedWorldSubsystem::HandleEvent(const FAGXDistributedEvent& Eve
 			if (auto* Request = SpawnRequests.Find(Event.RequestId))
 			{
 				Request->bAcknowledged = true;
-				if (Event.bAccepted && Event.EntityId <= static_cast<uint64>(MAX_int64))
+				const bool bAccepted =
+					Event.bAccepted && Event.EntityId <= static_cast<uint64>(MAX_int64);
+				if (!Request->bRequiresSpawnedActor)
+				{
+					if (bAccepted)
+					{
+						Request->Result.EntityId = static_cast<int64>(Event.EntityId);
+						CompleteSpawn(Event.RequestId, EAGX_DistributedSpawnState::Succeeded);
+					}
+					else
+						CompleteSpawn(
+							Event.RequestId, EAGX_DistributedSpawnState::Failed,
+							Event.Message.IsEmpty()
+								? TEXT("World Manager rejected entity interest.")
+								: Event.Message);
+					break;
+				}
+
+				if (bAccepted)
 					Request->Result.EntityId = static_cast<int64>(Event.EntityId);
 				else
 				{
@@ -477,6 +559,7 @@ void UAGX_DistributedWorldSubsystem::RemoveEntity(uint64 EntityId)
 		return;
 
 	RemovedEntityIds.Add(EntityId);
+	DynamicMeshReplacers.Remove(EntityId);
 	EntityErrors.Remove(EntityId);
 	TWeakObjectPtr<AActor> RemovedActor;
 	if (EntityActors.RemoveAndCopyValue(EntityId, RemovedActor))
@@ -525,6 +608,19 @@ FAGXDistributedSpawnEntityResult UAGX_DistributedWorldSubsystem::HandleSpawnEnti
 			TEXT("AGX Distributed cannot spawn entity %llu without a scenario and world."),
 			Event.EntityId);
 		return {};
+	}
+
+	if (Scenario->DynamicMeshSwaps.ContainsByPredicate(
+			[&Event](const FAGX_DistributedDynamicMeshSwap& Swap)
+			{
+				return Swap.StaticMesh.ToSoftObjectPath().ToString().Equals(
+					Event.AssetPath, ESearchCase::CaseSensitive);
+			}))
+	{
+		FAGXDistributedSpawnEntityResult Result;
+		Result.bSucceeded = true;
+		Result.bSkipAssemblyRegistration = true;
+		return Result;
 	}
 
 	const TSoftClassPtr<AActor>* Mapped = nullptr;
@@ -917,6 +1013,9 @@ void UAGX_DistributedWorldSubsystem::CompleteSpawn(
 		return;
 	Request->Result.State = State;
 	Request->Result.ErrorMessage = Error;
+	if (!Request->bRequiresSpawnedActor)
+		return;
+
 	const auto Result = Request->Result;
 	const auto Callback = Request->Callback;
 	Request->Callback.Unbind();
@@ -932,6 +1031,129 @@ void UAGX_DistributedWorldSubsystem::ReleaseSpawn(FGuid Id)
 	{
 		Request->bReleaseRequested = true;
 		CompleteSpawn(Id, EAGX_DistributedSpawnState::Cancelled, TEXT("Spawn request cancelled."));
+	}
+}
+
+FGuid UAGX_DistributedWorldSubsystem::QueueAssetRegistration(
+	const FString& AssetPath, EAGX_DistributedAssetType AssetType)
+{
+	check(IsInGameThread());
+	if (bShutdownRequested || Scenario == nullptr || AssetPath.IsEmpty())
+		return FGuid();
+
+	const FGuid RequestId = FGuid::NewGuid();
+	FPendingAssetRegistration& Request = AssetRegistrationRequests.Add(RequestId);
+	Request.AssetPath = AssetPath;
+	Request.AssetType = AssetType;
+	return RequestId;
+}
+
+bool UAGX_DistributedWorldSubsystem::TryTakeAssetRegistrationResult(
+	FGuid RequestId, FAGX_DistributedAssetRegistrationResult& Result)
+{
+	check(IsInGameThread());
+	FPendingAssetRegistration* Request = AssetRegistrationRequests.Find(RequestId);
+	if (Request == nullptr || !Request->Result.IsSet())
+		return false;
+
+	Result = MoveTemp(Request->Result.GetValue());
+	AssetRegistrationRequests.Remove(RequestId);
+	return true;
+}
+
+void UAGX_DistributedWorldSubsystem::CancelAssetRegistration(FGuid RequestId)
+{
+	check(IsInGameThread());
+	AssetRegistrationRequests.Remove(RequestId);
+}
+
+FGuid UAGX_DistributedWorldSubsystem::RequestEnsureEntity(
+	int64 AssetId, const FTransform& Transform, const FString& ObjectKey)
+{
+	check(IsInGameThread());
+	if (bShutdownRequested || Scenario == nullptr || AssetId < 0 || ObjectKey.IsEmpty() ||
+		Transform.ContainsNaN() || !Transform.GetRotation().IsNormalized() ||
+		!Transform.GetScale3D().Equals(FVector::OneVector) || !Barrier.IsReady())
+		return FGuid();
+
+	const FGuid RequestId = FGuid::NewGuid();
+	FAGX_DistributedPendingSpawn Request;
+	Request.QualifiedKey = QualifyObjectKey(ObjectKey);
+	if (!Barrier.EnsureEntity(
+			RequestId, static_cast<uint64>(AssetId), Transform, Request.QualifiedKey))
+		return FGuid();
+
+	Request.Result.RequestId = RequestId;
+	Request.Result.State = EAGX_DistributedSpawnState::Submitted;
+	Request.bSubmitted = true;
+	Request.bRequiresSpawnedActor = false;
+	SpawnRequests.Add(RequestId, MoveTemp(Request));
+	return RequestId;
+}
+
+bool UAGX_DistributedWorldSubsystem::TryGetEnsureEntityResult(
+	FGuid RequestId, int64& EntityId, FString& ErrorMessage) const
+{
+	check(IsInGameThread());
+	if (bShutdownRequested)
+	{
+		EntityId = -1;
+		ErrorMessage = TEXT("Distributed world is shutting down.");
+		return true;
+	}
+
+	const FAGX_DistributedPendingSpawn* Request = SpawnRequests.Find(RequestId);
+	if (Request == nullptr || Request->bRequiresSpawnedActor)
+		return false;
+
+	switch (Request->Result.State)
+	{
+		case EAGX_DistributedSpawnState::Succeeded:
+			if (RemovedEntityIds.Contains(static_cast<uint64>(Request->Result.EntityId)))
+			{
+				EntityId = -1;
+				ErrorMessage = TEXT("Entity was removed before activation.");
+			}
+			else
+			{
+				EntityId = Request->Result.EntityId;
+				ErrorMessage.Reset();
+			}
+			return true;
+		case EAGX_DistributedSpawnState::Failed:
+		case EAGX_DistributedSpawnState::Cancelled:
+			EntityId = -1;
+			ErrorMessage = Request->Result.ErrorMessage;
+			return true;
+		default:
+			return false;
+	}
+}
+
+void UAGX_DistributedWorldSubsystem::ReleaseEntityInterest(FGuid RequestId)
+{
+	check(IsInGameThread());
+	const FAGX_DistributedPendingSpawn* Request = SpawnRequests.Find(RequestId);
+	if (Request != nullptr && !Request->bRequiresSpawnedActor)
+		ReleaseSpawn(RequestId);
+}
+
+void UAGX_DistributedWorldSubsystem::ProcessAssetRegistrationRequests()
+{
+	if (AssetRegistrationRequests.IsEmpty() || !Barrier.IsReady())
+		return;
+
+	for (auto& Entry : AssetRegistrationRequests)
+	{
+		FPendingAssetRegistration& Request = Entry.Value;
+		if (Request.bSubmitted || Request.Result.IsSet())
+			continue;
+
+		Request.bSubmitted = Barrier.RegisterAsset(Entry.Key, Request.AssetPath, Request.AssetType);
+		if (!Request.bSubmitted)
+			Request.Result.Emplace(
+				FAGX_DistributedAssetRegistrationResult {
+					-1, TEXT("Could not submit asset registration.")});
 	}
 }
 
@@ -961,7 +1183,8 @@ void UAGX_DistributedWorldSubsystem::ProcessSpawnRequests()
 			}
 			continue;
 		}
-		if (Request->Result.State == EAGX_DistributedSpawnState::Succeeded)
+		if (!Request->bRequiresSpawnedActor ||
+			Request->Result.State == EAGX_DistributedSpawnState::Succeeded)
 			continue;
 		if (Now > Request->Deadline)
 		{

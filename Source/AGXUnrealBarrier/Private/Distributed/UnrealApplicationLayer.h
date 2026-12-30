@@ -7,6 +7,7 @@
 
 // Unreal Engine includes.
 #include "Containers/Array.h"
+#include "Containers/Set.h"
 #include "Containers/UnrealString.h"
 #include "CoreTypes.h"
 
@@ -40,6 +41,7 @@ public:
 	void SetRemoveEntityCallback(FAGXDistributedRemoveEntityCallback Callback);
 	void SetControlCommandCallback(FAGXDistributedControlCommandCallback Callback);
 	void SetApplySignalCallback(FAGXDistributedApplySignalCallback Callback);
+	void SetCollectBodiesCallback(FAGXDistributedCollectBodiesCallback Callback);
 
 	void StartAndLoad(const FString& NodeIdentity = FString(), int32 StartTimeout = 60);
 
@@ -70,6 +72,9 @@ public:
 		agxDistributed::EntityUpdateKind Kind) override;
 
 protected:
+	bool isAssemblyFreeEntity(agxDistributed::EntityId EntityId) const override;
+	bool serializeAssemblyFreeEntity(
+		agxDistributed::EntityId EntityId, agxDistributed::AssetDataUpdate& Data) override;
 	void applyControlCommand(agxDistributed::ControlCommand Command) override;
 	void removeEntity(agxDistributed::EntityId EntityId) override;
 	void instantiateAsset(
@@ -79,6 +84,9 @@ protected:
 		std::vector<agxDistributed::EntityId>&& UpdatedEntities) override;
 
 private:
+	bool WriteBodyState(
+		const agx::RigidBodyRefVector& Bodies, agxDistributed::AssetDataUpdate& Data);
+
 	std::future<void> StartFuture;
 	bool bReady {false};
 	FAGXDistributedStartCompletedCallback StartCompletedCallback;
@@ -86,4 +94,6 @@ private:
 	FAGXDistributedRemoveEntityCallback RemoveEntityCallback;
 	FAGXDistributedControlCommandCallback ControlCommandCallback;
 	FAGXDistributedApplySignalCallback ApplySignalCallback;
+	FAGXDistributedCollectBodiesCallback CollectBodiesCallback;
+	TSet<uint64> EntitiesWithoutAssembly;
 };
