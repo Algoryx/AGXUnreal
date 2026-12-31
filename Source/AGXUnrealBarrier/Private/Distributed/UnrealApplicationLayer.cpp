@@ -33,6 +33,38 @@
 #include <agxUtil/agxUtil.h>
 #include <EndAGXIncludes.h>
 
+namespace
+{
+	const std::vector<uint8_t>* FindBodyBlock(const agxDistributed::Entity& Entity)
+	{
+		const auto& Blocks = Entity.getEntityData().getAssetData().getDataBlocks();
+		const auto Block = Blocks.find(AGX_DistributedBodyState::RigidBodyBlockId);
+		return Block != Blocks.end() && !Block->second.empty() ? &Block->second : nullptr;
+	}
+
+	bool DecodeKeyedBodies(
+		const std::vector<uint8_t>& Bytes, bool bAssigned,
+		TArray<FAGX_DistributedRigidBodyState>& Bodies)
+	{
+		std::vector<AGX_DistributedBodyState::FBodyState> States;
+		if (!AGX_DistributedBodyState::Decode(Bytes, States) || States.empty())
+			return false;
+
+		Bodies.Reserve(static_cast<int32>(States.size()));
+		for (const auto& State : States)
+		{
+			FAGX_DistributedRigidBodyState& Body = Bodies.AddDefaulted_GetRef();
+			Body.Transform = Convert(State.Transform);
+			if (bAssigned)
+			{
+				Body.LinearVelocity = ConvertDisplacement(State.Velocity);
+				Body.AngularVelocity = ConvertAngularVelocity(State.AngularVelocity);
+			}
+		}
+		return true;
+	}
+}
+
 FUnrealApplicationLayer::FUnrealApplicationLayer(
 	agxSDK::Simulation& Simulation, const agxDistributed::Node::Config& Config)
 	: agxDistributed::AgxApplicationLayer(Simulation, Config, /*enableSyncronizer*/ false)
@@ -58,6 +90,51 @@ void FUnrealApplicationLayer::SetRemoveEntityCallback(FAGXDistributedRemoveEntit
 	RemoveEntityCallback = MoveTemp(Callback);
 }
 
+void FUnrealApplicationLayer::SetAuthorityChangedCallback(
+	FAGXDistributedAuthorityChangedCallback Callback)
+{
+	check(IsInGameThread());
+	AuthorityChangedCallback = MoveTemp(Callback);
+}
+
+void FUnrealApplicationLayer::ProcessAuthorityChanges()
+{
+	check(IsInGameThread());
+	TPair<uint64, EAGXDistributedAuthorityChange> Change;
+	while (AuthorityChanges.Dequeue(Change))
+	{
+		const auto Callback = AuthorityChangedCallback;
+		Callback.ExecuteIfBound(Change.Key, Change.Value);
+	}
+}
+
+void FUnrealApplicationLayer::onEntitySimulationAuthority(
+	agxDistributed::EntityId EntityId, AuthorityChangeType Change)
+{
+	AgxApplicationLayer::onEntitySimulationAuthority(EntityId, Change);
+	using EChange = EAGXDistributedAuthorityChange;
+	const auto QueueChange = [this, EntityId](EChange Value)
+	{ AuthorityChanges.Enqueue(TPair<uint64, EChange>(EntityId.getId(), Value)); };
+	switch (Change)
+	{
+		case AuthorityChangeType::GAINED:
+			QueueChange(EChange::Gained);
+			break;
+		case AuthorityChangeType::LOST_TO_OTHER:
+			QueueChange(EChange::LostToOther);
+			break;
+		case AuthorityChangeType::LOST_TO_UNASSIGNED:
+			QueueChange(EChange::LostToUnassigned);
+			break;
+		case AuthorityChangeType::REMOTE_BECAME_UNASSIGNED:
+			QueueChange(EChange::RemoteBecameUnassigned);
+			break;
+		case AuthorityChangeType::REMOTE_ASSIGNMENT:
+			QueueChange(EChange::RemoteAssignment);
+			break;
+	}
+}
+
 void FUnrealApplicationLayer::SetControlCommandCallback(
 	FAGXDistributedControlCommandCallback Callback)
 {
@@ -76,6 +153,12 @@ void FUnrealApplicationLayer::SetCollectBodiesCallback(
 {
 	check(IsInGameThread());
 	CollectBodiesCallback = MoveTemp(Callback);
+}
+
+void FUnrealApplicationLayer::SetBodyStateCallback(FAGXDistributedBodyStateCallback Callback)
+{
+	check(IsInGameThread());
+	BodyStateCallback = MoveTemp(Callback);
 }
 
 void FUnrealApplicationLayer::StartAndLoad(const FString& NodeIdentity, int32 StartTimeout)
@@ -303,11 +386,21 @@ void FUnrealApplicationLayer::applyControlCommand(agxDistributed::ControlCommand
 	}
 }
 
+void FUnrealApplicationLayer::onWorldObjectRemoved(
+	const std::string& Key, const agxDistributed::Entity& Entity)
+{
+	if (const auto* Bytes = FindBodyBlock(Entity))
+		RemovedBodyStates.Enqueue(
+			FRemovedBodyState {
+				Entity.getEntityId().getId(), Entity.getAssetId().getId(), Convert(Key), *Bytes});
+}
+
 void FUnrealApplicationLayer::removeEntity(agxDistributed::EntityId EntityId)
 {
 	check(IsInGameThread());
 
 	EntitiesWithoutAssembly.Remove(EntityId.getId());
+	UpdatedBodyStateIds.Remove(EntityId.getId());
 
 	// Actor teardown may shut down the barrier and unbind the stored delegate.
 	const auto Callback = RemoveEntityCallback;
@@ -368,8 +461,12 @@ void FUnrealApplicationLayer::processIncomingEntityUpdates(
 	check(IsInGameThread());
 	for (const agxDistributed::EntityId EntityId : UpdatedEntities)
 	{
-		if (EntitiesWithoutAssembly.Contains(EntityId.getId()))
+		if (isAssemblyFreeEntity(EntityId))
+		{
+			consumeEntityUpdates(EntityId, [](const agxDistributed::Entity&) {});
+			UpdatedBodyStateIds.Add(EntityId.getId());
 			continue;
+		}
 
 		try
 		{
@@ -393,5 +490,65 @@ void FUnrealApplicationLayer::processIncomingEntityUpdates(
 				LogAGX, Error, TEXT("AGX Distributed cannot apply state for entity %llu: %s"),
 				static_cast<unsigned long long>(EntityId.getId()), UTF8_TO_TCHAR(Error.what()));
 		}
+	}
+}
+
+bool FUnrealApplicationLayer::TryGetKeyedBodyState(
+	agxDistributed::EntityId EntityId, FAGXDistributedKeyedBodyState& State) const
+{
+	check(IsInGameThread());
+	auto Key = getWorldObjectKey(EntityId);
+	if (!Key)
+		return false;
+
+	FAGXDistributedKeyedBodyState Snapshot;
+	Snapshot.EntityId = EntityId.getId();
+	Snapshot.ObjectKey = Convert(*Key);
+	agxUtil::freeContainerMemory(*Key);
+
+	std::vector<uint8_t> Bytes;
+	bool bAssigned = false;
+	withEntity(
+		EntityId,
+		[&Snapshot, &Bytes, &bAssigned](const agxDistributed::Entity& Entity)
+		{
+			if (const auto* Block = FindBodyBlock(Entity))
+			{
+				Snapshot.AssetId = Entity.getAssetId().getId();
+				Bytes = *Block;
+				bAssigned = (Entity.getEntityData().getFlags() &
+							 agxDistributed::EntityData::ASSIGNED_ENTITY) != 0;
+			}
+		});
+	if (Bytes.empty() || !DecodeKeyedBodies(Bytes, bAssigned, Snapshot.Bodies))
+		return false;
+
+	State = MoveTemp(Snapshot);
+	return true;
+}
+
+void FUnrealApplicationLayer::ProcessBodyStates()
+{
+	check(IsInGameThread());
+	const auto Updated = MoveTemp(UpdatedBodyStateIds);
+	for (const auto EntityId : Updated)
+	{
+		FAGXDistributedKeyedBodyState State;
+		const auto Callback = BodyStateCallback;
+		if (Callback.IsBound() && TryGetKeyedBodyState(agxDistributed::EntityId(EntityId), State))
+			Callback.Execute(State);
+	}
+
+	FRemovedBodyState Removed;
+	while (RemovedBodyStates.Dequeue(Removed))
+	{
+		FAGXDistributedKeyedBodyState State;
+		State.EntityId = Removed.EntityId;
+		State.AssetId = Removed.AssetId;
+		State.ObjectKey = MoveTemp(Removed.ObjectKey);
+		State.bEntityRemoved = true;
+		const auto Callback = BodyStateCallback;
+		if (Callback.IsBound() && DecodeKeyedBodies(Removed.Bytes, false, State.Bodies))
+			Callback.Execute(State);
 	}
 }

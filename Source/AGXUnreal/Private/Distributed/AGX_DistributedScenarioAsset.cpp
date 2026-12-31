@@ -9,3 +9,13 @@ FAGX_DistributedStaticMeshSwap::FAGX_DistributedStaticMeshSwap()
 	: ActorClass(AAGX_DistributedDefaultStaticMeshReplacer::StaticClass())
 {
 }
+
+bool UAGX_DistributedScenarioAsset::UsesExternalRepresentation(const FString& AssetPath) const
+{
+	return DynamicMeshSwaps.ContainsByPredicate(
+		[&AssetPath](const FAGX_DistributedDynamicMeshSwap& Swap)
+		{
+			return Swap.StaticMesh.ToSoftObjectPath().ToString().Equals(
+				AssetPath, ESearchCase::CaseSensitive);
+		});
+}

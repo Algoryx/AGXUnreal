@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Delegates/Delegate.h"
 #include "Distributed/AGX_DistributedEnums.h"
+#include "Distributed/AGX_DistributedRigidBodyState.h"
 #include "RigidBodyBarrier.h"
 
 #include <memory>
@@ -68,8 +69,21 @@ DECLARE_DELEGATE_RetVal_OneParam(
 /** Invoked by Poll on the game thread with the removed entity's ID. */
 DECLARE_DELEGATE_OneParam(FAGXDistributedRemoveEntityCallback, uint64);
 
+enum class EAGXDistributedAuthorityChange : uint8
+{
+	Gained,
+	LostToOther,
+	LostToUnassigned,
+	RemoteBecameUnassigned,
+	RemoteAssignment
+};
+
+DECLARE_DELEGATE_TwoParams(
+	FAGXDistributedAuthorityChangedCallback, uint64, EAGXDistributedAuthorityChange);
+
 DECLARE_DELEGATE_TwoParams(
 	FAGXDistributedCollectBodiesCallback, uint64, TArray<FRigidBodyBarrier>&);
+DECLARE_DELEGATE_OneParam(FAGXDistributedBodyStateCallback, const FAGXDistributedKeyedBodyState&);
 
 enum class EAGXDistributedControlCommand : uint8
 {
@@ -108,9 +122,12 @@ public:
 	void SetStartCompletedCallback(FAGXDistributedStartCompletedCallback Callback);
 	void SetSpawnEntityCallback(FAGXDistributedSpawnEntityCallback Callback);
 	void SetRemoveEntityCallback(FAGXDistributedRemoveEntityCallback Callback);
+	void SetAuthorityChangedCallback(FAGXDistributedAuthorityChangedCallback Callback);
 	void SetControlCommandCallback(FAGXDistributedControlCommandCallback Callback);
 	void SetApplySignalCallback(FAGXDistributedApplySignalCallback Callback);
 	void SetCollectBodiesCallback(FAGXDistributedCollectBodiesCallback Callback);
+	void SetBodyStateCallback(FAGXDistributedBodyStateCallback Callback);
+	bool TryGetKeyedBodyState(uint64 EntityId, FAGXDistributedKeyedBodyState& State) const;
 	/** Start asynchronous connection and world loading from the game thread. */
 	void StartAndLoad(const FString& NodeIdentity = FString(), int32 StartTimeout = 60);
 	/** Attach or detach the native simulation synchronizer on the game thread. */

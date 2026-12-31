@@ -7,6 +7,7 @@
 
 // Unreal Engine includes.
 #include "Containers/Array.h"
+#include "Containers/Queue.h"
 #include "Containers/Set.h"
 #include "Containers/UnrealString.h"
 #include "CoreTypes.h"
@@ -39,9 +40,15 @@ public:
 	void SetStartCompletedCallback(FAGXDistributedStartCompletedCallback Callback);
 	void SetSpawnEntityCallback(FAGXDistributedSpawnEntityCallback Callback);
 	void SetRemoveEntityCallback(FAGXDistributedRemoveEntityCallback Callback);
+	void SetAuthorityChangedCallback(FAGXDistributedAuthorityChangedCallback Callback);
+	void ProcessAuthorityChanges();
 	void SetControlCommandCallback(FAGXDistributedControlCommandCallback Callback);
 	void SetApplySignalCallback(FAGXDistributedApplySignalCallback Callback);
 	void SetCollectBodiesCallback(FAGXDistributedCollectBodiesCallback Callback);
+	void SetBodyStateCallback(FAGXDistributedBodyStateCallback Callback);
+	void ProcessBodyStates();
+	bool TryGetKeyedBodyState(
+		agxDistributed::EntityId EntityId, FAGXDistributedKeyedBodyState& State) const;
 
 	void StartAndLoad(const FString& NodeIdentity = FString(), int32 StartTimeout = 60);
 
@@ -77,6 +84,9 @@ protected:
 		agxDistributed::EntityId EntityId, agxDistributed::AssetDataUpdate& Data) override;
 	void applyControlCommand(agxDistributed::ControlCommand Command) override;
 	void removeEntity(agxDistributed::EntityId EntityId) override;
+	void onWorldObjectRemoved(const std::string& Key, const agxDistributed::Entity& Entity) override;
+	void onEntitySimulationAuthority(
+		agxDistributed::EntityId EntityId, AuthorityChangeType Change) override;
 	void instantiateAsset(
 		agxDistributed::EntityId EntityId, agxDistributed::AssetId AssetId,
 		agx::AffineMatrix4x4 AssetTransform) override;
@@ -92,8 +102,22 @@ private:
 	FAGXDistributedStartCompletedCallback StartCompletedCallback;
 	FAGXDistributedSpawnEntityCallback SpawnEntityCallback;
 	FAGXDistributedRemoveEntityCallback RemoveEntityCallback;
+	FAGXDistributedAuthorityChangedCallback AuthorityChangedCallback;
+	TQueue<TPair<uint64, EAGXDistributedAuthorityChange>, EQueueMode::Mpsc> AuthorityChanges;
 	FAGXDistributedControlCommandCallback ControlCommandCallback;
 	FAGXDistributedApplySignalCallback ApplySignalCallback;
 	FAGXDistributedCollectBodiesCallback CollectBodiesCallback;
 	TSet<uint64> EntitiesWithoutAssembly;
+
+	struct FRemovedBodyState
+	{
+		uint64 EntityId;
+		uint64 AssetId;
+		FString ObjectKey;
+		std::vector<uint8_t> Bytes;
+	};
+
+	FAGXDistributedBodyStateCallback BodyStateCallback;
+	TSet<uint64> UpdatedBodyStateIds;
+	TQueue<FRemovedBodyState, EQueueMode::Mpsc> RemovedBodyStates;
 };

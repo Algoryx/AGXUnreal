@@ -4,6 +4,7 @@
 
 // Unreal Engine includes.
 #include "CoreMinimal.h"
+#include "Distributed/AGX_DistributedRigidBodyState.h"
 #include "RigidBodyBarrier.h"
 #include "UObject/Interface.h"
 
@@ -53,6 +54,23 @@ public:
 	void OnDeactivate(const FAGX_DistributedDynamicMeshSwapData& SwapData);
 	virtual void OnDeactivate_Implementation(
 		const FAGX_DistributedDynamicMeshSwapData& SwapData) = 0;
+
+	UFUNCTION(BlueprintNativeEvent, Category = "Dynamic Mesh Swap")
+	void ApplySimulationState(
+		const FAGX_DistributedDynamicMeshSwapData& SwapData,
+		const TArray<FAGX_DistributedRigidBodyState>& Bodies);
+	virtual void ApplySimulationState_Implementation(
+		const FAGX_DistributedDynamicMeshSwapData&, const TArray<FAGX_DistributedRigidBodyState>&)
+	{
+	}
+
+	UFUNCTION(BlueprintNativeEvent, Category = "Dynamic Mesh Swap")
+	void OnSimulationAuthorityChanged(
+		const FAGX_DistributedDynamicMeshSwapData& SwapData, bool bHasAuthority);
+	virtual void OnSimulationAuthorityChanged_Implementation(
+		const FAGX_DistributedDynamicMeshSwapData&, bool)
+	{
+	}
 
 	/** Return the native bodies for state publication. Body names must be stable and unique within
 	 * the entity. */

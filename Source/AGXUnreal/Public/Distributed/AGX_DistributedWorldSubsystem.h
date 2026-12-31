@@ -50,6 +50,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_FiveParams(
 DECLARE_DELEGATE_ThreeParams(FAGX_DistributedPossessionCallback, bool, AActor*, const FString&);
 DECLARE_DELEGATE_ThreeParams(
 	FAGX_DistributedSimulationAuthorityCallback, bool, AActor*, const FString&);
+DECLARE_DELEGATE_TwoParams(FAGX_DistributedEntityAuthorityCallback, bool, const FString&);
+DECLARE_DELEGATE_OneParam(FAGX_DistributedEntityBodyProvider, TArray<FRigidBodyBarrier>&);
 
 struct AGXUNREAL_API FAGX_DistributedAssetRegistrationResult
 {
@@ -105,6 +107,16 @@ public:
 	FAGX_DistributedSpawnCompleted OnSpawnCompleted;
 	UPROPERTY(BlueprintAssignable, Category = "AGX Distributed")
 	FAGX_DistributedAuthorityCompleted OnSimulationAuthorityCompleted;
+
+	DECLARE_MULTICAST_DELEGATE_ThreeParams(
+		FOnSimulationAuthorityChanged, int64, EAGXDistributedAuthorityChange, AActor*);
+	FOnSimulationAuthorityChanged OnSimulationAuthorityChanged;
+	FSimpleMulticastDelegate OnClientShutdown;
+
+	DECLARE_MULTICAST_DELEGATE_OneParam(FOnKeyedBodyState, const FAGXDistributedKeyedBodyState&);
+	FOnKeyedBodyState OnKeyedBodyState;
+	bool TryGetKeyedBodyState(int64 EntityId, FAGXDistributedKeyedBodyState& State) const;
+	bool ResolveAssetId(const FString& AssetPath, uint64& OutId) const;
 	UPROPERTY(BlueprintAssignable, Category = "AGX Distributed")
 	FAGX_DistributedPossessionCompleted OnPossessionCompleted;
 
@@ -165,8 +177,11 @@ public:
 	bool RequestSimulationAuthority(int64 EntityId, bool bSimulate);
 
 	bool HasSimulationAuthority(int64 EntityId) const;
-	bool RegisterDynamicMeshReplacer(int64 EntityId, AActor& Replacer);
-	void UnregisterDynamicMeshReplacer(int64 EntityId, const AActor& Replacer);
+	FGuid RequestEntitySimulationAuthority(
+		int64 EntityId, bool bSimulate, FAGX_DistributedEntityAuthorityCallback Callback);
+	FDelegateHandle RegisterEntityBodyProvider(
+		int64 EntityId, FAGX_DistributedEntityBodyProvider Provider);
+	void UnregisterEntityBodyProvider(int64 EntityId, FDelegateHandle Handle);
 
 	/**
 	 * Request Actor simulation authority with one completion callback, without changing possession.
@@ -197,12 +212,6 @@ private:
 		TWeakObjectPtr<AActor> Entity;
 		FAGX_DistributedPossessionCallback Callback;
 	};
-	struct FPendingSimulationAuthority
-	{
-		TWeakObjectPtr<AActor> Entity;
-		FAGX_DistributedSimulationAuthorityCallback Callback;
-	};
-
 	struct FPendingAssetRegistration
 	{
 		FString AssetPath;
@@ -211,7 +220,7 @@ private:
 		TOptional<FAGX_DistributedAssetRegistrationResult> Result;
 	};
 
-	void CollectDynamicMeshBodies(uint64 EntityId, TArray<FRigidBodyBarrier>& Bodies);
+	void CollectEntityBodies(uint64 EntityId, TArray<FRigidBodyBarrier>& Bodies);
 	FString QualifyObjectKey(const FString& Key) const;
 	void ProcessAssetRegistrationRequests();
 	void ProcessSpawnRequests();
@@ -221,7 +230,7 @@ private:
 	void CompleteSimulationAuthority(const FAGXDistributedEvent& Event);
 	TMap<FGuid, FPendingAssetRegistration> AssetRegistrationRequests;
 	TMap<FGuid, FPendingPossession> PossessionRequests;
-	TMap<FGuid, FPendingSimulationAuthority> SimulationAuthorityRequests;
+	TMap<FGuid, FAGX_DistributedEntityAuthorityCallback> SimulationAuthorityRequests;
 	UPROPERTY(Transient) TMap<FGuid, FAGX_DistributedPendingSpawn> SpawnRequests;
 	TSet<TWeakObjectPtr<UAGX_DistributedSpawnBubbleComponent>> SpawnBubbles;
 	TSet<uint64> RemovedEntityIds;
@@ -229,6 +238,8 @@ private:
 	void HandleStartCompleted(bool bSucceeded, const FString& Message);
 	void HandleEvent(const FAGXDistributedEvent& Event);
 	void RemoveEntity(uint64 EntityId);
+	void HandleKeyedBodyState(const FAGXDistributedKeyedBodyState& State);
+	void HandleSimulationAuthorityChanged(uint64 EntityId, EAGXDistributedAuthorityChange Change);
 	void HandleControlCommand(EAGXDistributedControlCommand Command);
 	FAGXDistributedSpawnEntityResult HandleSpawnEntityEvent(const FAGXDistributedEvent& Event);
 	FAGXDistributedSpawnEntityResult CollectSpawnedEntityObjects(uint64 EntityId, AActor& Actor);
@@ -241,7 +252,7 @@ private:
 
 	// Actors are owned by the world. Do not keep destroyed entities alive.
 	TMap<uint64, TWeakObjectPtr<AActor>> EntityActors;
-	TMap<uint64, TWeakObjectPtr<AActor>> DynamicMeshReplacers;
+	TMap<uint64, FAGX_DistributedEntityBodyProvider> EntityBodyProviders;
 
 	TMap<TWeakObjectPtr<AActor>, TArray<TWeakObjectPtr<UOpenPLX_SignalHandlerComponent>>>
 		CachedSignalHandlers;

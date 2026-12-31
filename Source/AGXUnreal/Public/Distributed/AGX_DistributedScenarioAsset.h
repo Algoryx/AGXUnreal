@@ -78,6 +78,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dynamic Mesh Swaps")
 	TArray<FAGX_DistributedDynamicMeshSwap> DynamicMeshSwaps;
 
+	bool UsesExternalRepresentation(const FString& AssetPath) const;
+
 	/** Shared namespace for authored placement keys; must agree on all clients. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Assets")
 	FString WorldNamespace {TEXT("Default")};

@@ -295,6 +295,14 @@ void FDistributedApplicationBarrier::SetRemoveEntityCallback(
 		Impl->Native->SetRemoveEntityCallback(MoveTemp(Callback));
 }
 
+void FDistributedApplicationBarrier::SetAuthorityChangedCallback(
+	FAGXDistributedAuthorityChangedCallback Callback)
+{
+	check(IsInGameThread());
+	if (Impl->Native != nullptr)
+		Impl->Native->SetAuthorityChangedCallback(MoveTemp(Callback));
+}
+
 void FDistributedApplicationBarrier::SetControlCommandCallback(
 	FAGXDistributedControlCommandCallback Callback)
 {
@@ -317,6 +325,20 @@ void FDistributedApplicationBarrier::SetCollectBodiesCallback(
 	check(IsInGameThread());
 	if (Impl->Native != nullptr)
 		Impl->Native->SetCollectBodiesCallback(MoveTemp(Callback));
+}
+
+void FDistributedApplicationBarrier::SetBodyStateCallback(FAGXDistributedBodyStateCallback Callback)
+{
+	check(IsInGameThread());
+	if (Impl->Native != nullptr)
+		Impl->Native->SetBodyStateCallback(MoveTemp(Callback));
+}
+
+bool FDistributedApplicationBarrier::TryGetKeyedBodyState(
+	uint64 EntityId, FAGXDistributedKeyedBodyState& State) const
+{
+	check(IsInGameThread());
+	return IsReady() && Impl->Native->TryGetKeyedBodyState(agxDistributed::EntityId(EntityId), State);
 }
 
 void FDistributedApplicationBarrier::StartAndLoad(const FString& NodeIdentity, int32 StartTimeout)
@@ -505,7 +527,10 @@ void FDistributedApplicationBarrier::Poll(TArray<FAGXDistributedEvent>& OutEvent
 
 	// Teardown runs outside the simulation step and can release the barrier's native reference.
 	const auto Native = Impl->Native;
+	Native->ProcessBodyStates();
 	Native->triggerRemovedEntitiesProcessing();
+	if (Native->IsReady())
+		Native->ProcessAuthorityChanges();
 	if (Native->IsReady())
 		Native->triggerControlMessageProcessing();
 }
@@ -797,9 +822,11 @@ void FDistributedApplicationBarrier::Shutdown()
 	{
 		Impl->Native->SetSpawnEntityCallback(FAGXDistributedSpawnEntityCallback());
 		Impl->Native->SetRemoveEntityCallback(FAGXDistributedRemoveEntityCallback());
+		Impl->Native->SetAuthorityChangedCallback(FAGXDistributedAuthorityChangedCallback());
 		Impl->Native->SetControlCommandCallback(FAGXDistributedControlCommandCallback());
 		Impl->Native->SetApplySignalCallback(FAGXDistributedApplySignalCallback());
 		Impl->Native->SetCollectBodiesCallback(FAGXDistributedCollectBodiesCallback());
+		Impl->Native->SetBodyStateCallback(FAGXDistributedBodyStateCallback());
 		Impl->Native->Shutdown();
 		Impl->Native = nullptr;
 	}
