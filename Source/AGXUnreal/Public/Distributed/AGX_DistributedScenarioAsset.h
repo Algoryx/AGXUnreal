@@ -78,6 +78,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dynamic Mesh Swaps")
 	TArray<FAGX_DistributedDynamicMeshSwap> DynamicMeshSwaps;
 
+	/** Use when two copies of the same level are used together with AGX Distributed. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dynamic Mesh Swaps")
+	bool bShareDynamicMeshPlacementsAcrossLevels {false};
+
 	bool UsesExternalRepresentation(const FString& AssetPath) const;
 
 	/** Shared namespace for authored placement keys; must agree on all clients. */

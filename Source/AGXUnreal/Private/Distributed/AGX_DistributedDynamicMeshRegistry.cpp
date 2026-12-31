@@ -7,6 +7,7 @@
 #include "Distributed/AGX_DistributedWorldSubsystem.h"
 
 #include "Components/StaticMeshComponent.h"
+#include "Engine/Level.h"
 #include "Engine/World.h"
 
 bool UAGX_DistributedDynamicMeshRegistry::ShouldCreateSubsystem(UObject* Outer) const
@@ -46,6 +47,10 @@ void UAGX_DistributedDynamicMeshRegistry::Deinitialize()
 
 FString UAGX_DistributedDynamicMeshRegistry::GetMeshKey(const UStaticMeshComponent& Mesh)
 {
+	const auto* Scenario = GetDefault<UAGX_DistributedSettings>()->Scenario.Get();
+	if (Scenario != nullptr && Scenario->bShareDynamicMeshPlacementsAcrossLevels)
+		return Mesh.GetPathName(Mesh.GetComponentLevel());
+
 	return UWorld::RemovePIEPrefix(Mesh.GetPathName());
 }
 
