@@ -283,19 +283,19 @@ bool UAGX_DistributedWorldSubsystem::HasSimulationAuthority(int64 EntityId) cons
 }
 
 FDelegateHandle UAGX_DistributedWorldSubsystem::RegisterEntityBodyProvider(
-	int64 EntityId, FAGX_DistributedEntityBodyProvider Provider)
+	int64 EntityId, const FString& ObjectKey, FAGX_DistributedEntityBodyProvider Provider)
 {
 	check(IsInGameThread());
 	if (EntityId < 0 || bShutdownRequested || RemovedEntityIds.Contains(EntityId) ||
-		!Provider.IsBound())
+		ObjectKey.IsEmpty() || !Provider.IsBound())
 		return {};
 
 	if (const auto* Existing = EntityBodyProviders.Find(EntityId);
-		Existing != nullptr && Existing->IsBound())
+		Existing != nullptr && Existing->CollectBodies.IsBound())
 		return {};
 
 	const FDelegateHandle Handle = Provider.GetHandle();
-	EntityBodyProviders.Add(EntityId, MoveTemp(Provider));
+	EntityBodyProviders.Add(EntityId, {MoveTemp(Provider), QualifyObjectKey(ObjectKey)});
 	return Handle;
 }
 
@@ -304,16 +304,17 @@ void UAGX_DistributedWorldSubsystem::UnregisterEntityBodyProvider(
 {
 	check(IsInGameThread());
 	if (const auto* Provider = EntityBodyProviders.Find(EntityId);
-		Provider != nullptr && Provider->GetHandle() == Handle)
+		Provider != nullptr && Provider->CollectBodies.GetHandle() == Handle)
 		EntityBodyProviders.Remove(EntityId);
 }
 
 void UAGX_DistributedWorldSubsystem::CollectEntityBodies(
-	uint64 EntityId, TArray<FRigidBodyBarrier>& Bodies)
+	uint64 EntityId, TArray<FRigidBodyBarrier>& Bodies, FString& ObjectKey)
 {
 	if (const auto* Provider = EntityBodyProviders.Find(EntityId))
 	{
-		const auto Callback = *Provider;
+		ObjectKey = Provider->QualifiedObjectKey;
+		const auto Callback = Provider->CollectBodies;
 		Callback.ExecuteIfBound(Bodies);
 	}
 }

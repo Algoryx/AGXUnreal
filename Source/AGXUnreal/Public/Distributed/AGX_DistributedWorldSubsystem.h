@@ -180,7 +180,7 @@ public:
 	FGuid RequestEntitySimulationAuthority(
 		int64 EntityId, bool bSimulate, FAGX_DistributedEntityAuthorityCallback Callback);
 	FDelegateHandle RegisterEntityBodyProvider(
-		int64 EntityId, FAGX_DistributedEntityBodyProvider Provider);
+		int64 EntityId, const FString& ObjectKey, FAGX_DistributedEntityBodyProvider Provider);
 	void UnregisterEntityBodyProvider(int64 EntityId, FDelegateHandle Handle);
 
 	/**
@@ -220,7 +220,8 @@ private:
 		TOptional<FAGX_DistributedAssetRegistrationResult> Result;
 	};
 
-	void CollectEntityBodies(uint64 EntityId, TArray<FRigidBodyBarrier>& Bodies);
+	void CollectEntityBodies(
+		uint64 EntityId, TArray<FRigidBodyBarrier>& Bodies, FString& ObjectKey);
 	FString QualifyObjectKey(const FString& Key) const;
 	void ProcessAssetRegistrationRequests();
 	void ProcessSpawnRequests();
@@ -252,7 +253,12 @@ private:
 
 	// Actors are owned by the world. Do not keep destroyed entities alive.
 	TMap<uint64, TWeakObjectPtr<AActor>> EntityActors;
-	TMap<uint64, FAGX_DistributedEntityBodyProvider> EntityBodyProviders;
+	struct FEntityBodyProvider
+	{
+		FAGX_DistributedEntityBodyProvider CollectBodies;
+		FString QualifiedObjectKey;
+	};
+	TMap<uint64, FEntityBodyProvider> EntityBodyProviders;
 
 	TMap<TWeakObjectPtr<AActor>, TArray<TWeakObjectPtr<UOpenPLX_SignalHandlerComponent>>>
 		CachedSignalHandlers;

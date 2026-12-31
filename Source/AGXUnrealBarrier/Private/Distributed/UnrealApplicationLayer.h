@@ -7,10 +7,12 @@
 
 // Unreal Engine includes.
 #include "Containers/Array.h"
+#include "Containers/Map.h"
 #include "Containers/Queue.h"
 #include "Containers/Set.h"
 #include "Containers/UnrealString.h"
 #include "CoreTypes.h"
+#include "HAL/CriticalSection.h"
 
 // Standard library includes.
 #include <cstdint>
@@ -80,11 +82,11 @@ public:
 
 protected:
 	bool isAssemblyFreeEntity(agxDistributed::EntityId EntityId) const override;
-	bool serializeAssemblyFreeEntity(
-		agxDistributed::EntityId EntityId, agxDistributed::AssetDataUpdate& Data) override;
+	void publishAssemblyFreeEntityState(agxDistributed::EntityId EntityId) override;
+	bool requestSerializedState(agxDistributed::EntityId EntityId, bool bAssigned) override;
 	void applyControlCommand(agxDistributed::ControlCommand Command) override;
 	void removeEntity(agxDistributed::EntityId EntityId) override;
-	void onWorldObjectRemoved(const std::string& Key, const agxDistributed::Entity& Entity) override;
+	void onEntityUpdate(agxDistributed::EntityId EntityId) override;
 	void onEntitySimulationAuthority(
 		agxDistributed::EntityId EntityId, AuthorityChangeType Change) override;
 	void instantiateAsset(
@@ -94,6 +96,16 @@ protected:
 		std::vector<agxDistributed::EntityId>&& UpdatedEntities) override;
 
 private:
+	struct FReceivedBodyState
+	{
+		FAGXDistributedKeyedBodyState State;
+		std::vector<uint8_t> Bytes;
+		bool bAssigned {false};
+	};
+
+	static bool ReadKeyedBodyState(
+		const agxDistributed::Entity& Entity, FReceivedBodyState& Received);
+	bool PublishKeyedBodyState(agxDistributed::EntityId EntityId, bool bAssigned);
 	bool WriteBodyState(
 		const agx::RigidBodyRefVector& Bodies, agxDistributed::AssetDataUpdate& Data);
 
@@ -109,15 +121,8 @@ private:
 	FAGXDistributedCollectBodiesCallback CollectBodiesCallback;
 	TSet<uint64> EntitiesWithoutAssembly;
 
-	struct FRemovedBodyState
-	{
-		uint64 EntityId;
-		uint64 AssetId;
-		FString ObjectKey;
-		std::vector<uint8_t> Bytes;
-	};
-
 	FAGXDistributedBodyStateCallback BodyStateCallback;
-	TSet<uint64> UpdatedBodyStateIds;
-	TQueue<FRemovedBodyState, EQueueMode::Mpsc> RemovedBodyStates;
+	FCriticalSection PendingBodyStatesMutex;
+	TMap<uint64, FReceivedBodyState> PendingBodyStates;
+	TMap<uint64, FAGXDistributedKeyedBodyState> LastReceivedBodyStates;
 };

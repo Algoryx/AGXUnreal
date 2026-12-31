@@ -81,8 +81,8 @@ enum class EAGXDistributedAuthorityChange : uint8
 DECLARE_DELEGATE_TwoParams(
 	FAGXDistributedAuthorityChangedCallback, uint64, EAGXDistributedAuthorityChange);
 
-DECLARE_DELEGATE_TwoParams(
-	FAGXDistributedCollectBodiesCallback, uint64, TArray<FRigidBodyBarrier>&);
+DECLARE_DELEGATE_ThreeParams(
+	FAGXDistributedCollectBodiesCallback, uint64, TArray<FRigidBodyBarrier>&, FString&);
 DECLARE_DELEGATE_OneParam(FAGXDistributedBodyStateCallback, const FAGXDistributedKeyedBodyState&);
 
 enum class EAGXDistributedControlCommand : uint8

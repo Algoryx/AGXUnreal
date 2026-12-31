@@ -11,7 +11,9 @@
 #include "Vehicle/TrackBarrier.h"
 
 // Unreal Engine includes.
+#include "Containers/StringConv.h"
 #include "Misc/ScopeExit.h"
+#include "Misc/ScopeLock.h"
 
 // Standard library includes.
 #include <algorithm>
@@ -29,18 +31,15 @@
 #include <agx/Vec2.h>
 #include <agx/Vec3.h>
 #include <agxDistributed/Entity.h>
+#include <agxDistributed/EntityData.h>
 #include <agxSDK/Collection.h>
 #include <agxUtil/agxUtil.h>
 #include <EndAGXIncludes.h>
 
 namespace
 {
-	const std::vector<uint8_t>* FindBodyBlock(const agxDistributed::Entity& Entity)
-	{
-		const auto& Blocks = Entity.getEntityData().getAssetData().getDataBlocks();
-		const auto Block = Blocks.find(AGX_DistributedBodyState::RigidBodyBlockId);
-		return Block != Blocks.end() && !Block->second.empty() ? &Block->second : nullptr;
-	}
+
+	constexpr uint64_t ObjectKeyBlockId = 1;
 
 	bool DecodeKeyedBodies(
 		const std::vector<uint8_t>& Bytes, bool bAssigned,
@@ -320,13 +319,34 @@ bool FUnrealApplicationLayer::isAssemblyFreeEntity(agxDistributed::EntityId Enti
 	return EntitiesWithoutAssembly.Contains(EntityId.getId());
 }
 
-bool FUnrealApplicationLayer::serializeAssemblyFreeEntity(
-	agxDistributed::EntityId EntityId, agxDistributed::AssetDataUpdate& Data)
+void FUnrealApplicationLayer::publishAssemblyFreeEntityState(agxDistributed::EntityId EntityId)
+{
+	check(IsInGameThread());
+	const agx::TimeStamp Interval =
+		std::min(getDeadReckoningParameters().maxSendInterval, agx::TimeStamp(0.05));
+	agx::TimeStamp LastPublished;
+	const agx::TimeStamp Now = getLocalSimulationTime();
+	if (!getEntityStatePublicationTimestamp(EntityId, LastPublished) || Now < LastPublished ||
+		Now - LastPublished >= Interval)
+		PublishKeyedBodyState(EntityId, true);
+}
+
+bool FUnrealApplicationLayer::requestSerializedState(
+	agxDistributed::EntityId EntityId, bool bAssigned)
+{
+	return isAssemblyFreeEntity(EntityId)
+			   ? PublishKeyedBodyState(EntityId, bAssigned)
+			   : AgxApplicationLayer::requestSerializedState(EntityId, bAssigned);
+}
+
+bool FUnrealApplicationLayer::PublishKeyedBodyState(
+	agxDistributed::EntityId EntityId, bool bAssigned)
 {
 	check(IsInGameThread());
 	TArray<FRigidBodyBarrier> BodyBarriers;
-	CollectBodiesCallback.ExecuteIfBound(EntityId.getId(), BodyBarriers);
-	if (BodyBarriers.IsEmpty())
+	FString ObjectKey;
+	CollectBodiesCallback.ExecuteIfBound(EntityId.getId(), BodyBarriers, ObjectKey);
+	if (BodyBarriers.IsEmpty() || ObjectKey.IsEmpty())
 		return false;
 
 	agx::RigidBodyRefVector Bodies;
@@ -347,7 +367,28 @@ bool FUnrealApplicationLayer::serializeAssemblyFreeEntity(
 			{ return CompareNames(A, B) == 0; }) != Bodies.end())
 		return false;
 
-	return WriteBodyState(Bodies, Data);
+	using namespace agxDistributed;
+	EntityDataUpdate Update(EntityUpdateKind::State);
+	if (!withEntity(
+			EntityId,
+			[&Update](const Entity& Entity)
+			{
+				Update.getTransformUpdate() = Entity.getEntityData().getTransform();
+				Update.getFlags() = Entity.getEntityData().getFlags();
+			}))
+		return false;
+
+	Update.getFlags() &= ~EntityData::ASSIGNED_ENTITY;
+	if (bAssigned)
+		Update.getFlags() |= EntityData::ASSIGNED_ENTITY;
+	AssetDataUpdate& Data = Update.getAssetDataUpdate();
+	if (!WriteBodyState(Bodies, Data))
+		return false;
+
+	const FTCHARToUTF8 Key(*ObjectKey);
+	setAssetDataBlock(
+		Data, ObjectKeyBlockId, reinterpret_cast<const uint8_t*>(Key.Get()), Key.Length());
+	return updateEntity(EntityId, std::move(Update));
 }
 
 bool FUnrealApplicationLayer::WriteBodyState(
@@ -386,13 +427,21 @@ void FUnrealApplicationLayer::applyControlCommand(agxDistributed::ControlCommand
 	}
 }
 
-void FUnrealApplicationLayer::onWorldObjectRemoved(
-	const std::string& Key, const agxDistributed::Entity& Entity)
+void FUnrealApplicationLayer::onEntityUpdate(agxDistributed::EntityId EntityId)
 {
-	if (const auto* Bytes = FindBodyBlock(Entity))
-		RemovedBodyStates.Enqueue(
-			FRemovedBodyState {
-				Entity.getEntityId().getId(), Entity.getAssetId().getId(), Convert(Key), *Bytes});
+	// Copy the update before the client can erase it on removal.
+	withEntity(
+		EntityId,
+		[this, EntityId](const agxDistributed::Entity& Entity)
+		{
+			FReceivedBodyState Received;
+			if (ReadKeyedBodyState(Entity, Received))
+			{
+				FScopeLock Lock(&PendingBodyStatesMutex);
+				PendingBodyStates.Add(EntityId.getId(), MoveTemp(Received));
+			}
+		});
+	AgxApplicationLayer::onEntityUpdate(EntityId);
 }
 
 void FUnrealApplicationLayer::removeEntity(agxDistributed::EntityId EntityId)
@@ -400,7 +449,27 @@ void FUnrealApplicationLayer::removeEntity(agxDistributed::EntityId EntityId)
 	check(IsInGameThread());
 
 	EntitiesWithoutAssembly.Remove(EntityId.getId());
-	UpdatedBodyStateIds.Remove(EntityId.getId());
+	FAGXDistributedKeyedBodyState Last;
+	LastReceivedBodyStates.RemoveAndCopyValue(EntityId.getId(), Last);
+	FReceivedBodyState Pending;
+	{
+		FScopeLock Lock(&PendingBodyStatesMutex);
+		PendingBodyStates.RemoveAndCopyValue(EntityId.getId(), Pending);
+	}
+	if (!Pending.Bytes.empty() && DecodeKeyedBodies(Pending.Bytes, false, Pending.State.Bodies))
+		Last = MoveTemp(Pending.State);
+
+	if (!Last.Bodies.IsEmpty())
+	{
+		Last.bEntityRemoved = true;
+		for (auto& Body : Last.Bodies)
+		{
+			Body.LinearVelocity = FVector::ZeroVector;
+			Body.AngularVelocity = FVector::ZeroVector;
+		}
+		const auto Callback = BodyStateCallback;
+		Callback.ExecuteIfBound(Last);
+	}
 
 	// Actor teardown may shut down the barrier and unbind the stored delegate.
 	const auto Callback = RemoveEntityCallback;
@@ -464,7 +533,6 @@ void FUnrealApplicationLayer::processIncomingEntityUpdates(
 		if (isAssemblyFreeEntity(EntityId))
 		{
 			consumeEntityUpdates(EntityId, [](const agxDistributed::Entity&) {});
-			UpdatedBodyStateIds.Add(EntityId.getId());
 			continue;
 		}
 
@@ -493,62 +561,62 @@ void FUnrealApplicationLayer::processIncomingEntityUpdates(
 	}
 }
 
+bool FUnrealApplicationLayer::ReadKeyedBodyState(
+	const agxDistributed::Entity& Entity, FReceivedBodyState& Received)
+{
+	const auto& Data = Entity.getEntityData();
+	const auto& Blocks = Data.getAssetData().getDataBlocks();
+	const auto Key = Blocks.find(ObjectKeyBlockId);
+	if (Key == Blocks.end() || Key->second.empty() || Key->second.size() > MAX_int32)
+		return false;
+
+	const auto Bodies = Blocks.find(AGX_DistributedBodyState::RigidBodyBlockId);
+	if (Bodies == Blocks.end() || Bodies->second.empty())
+		return false;
+
+	const FUTF8ToTCHAR KeyText(
+		reinterpret_cast<const UTF8CHAR*>(Key->second.data()),
+		static_cast<int32>(Key->second.size()));
+	Received.State.ObjectKey = FString(KeyText.Length(), KeyText.Get());
+	Received.State.EntityId = Entity.getEntityId().getId();
+	Received.State.AssetId = Entity.getAssetId().getId();
+	Received.Bytes = Bodies->second;
+	Received.bAssigned = (Data.getFlags() & agxDistributed::EntityData::ASSIGNED_ENTITY) != 0;
+	return true;
+}
+
 bool FUnrealApplicationLayer::TryGetKeyedBodyState(
 	agxDistributed::EntityId EntityId, FAGXDistributedKeyedBodyState& State) const
 {
 	check(IsInGameThread());
-	auto Key = getWorldObjectKey(EntityId);
-	if (!Key)
-		return false;
-
-	FAGXDistributedKeyedBodyState Snapshot;
-	Snapshot.EntityId = EntityId.getId();
-	Snapshot.ObjectKey = Convert(*Key);
-	agxUtil::freeContainerMemory(*Key);
-
-	std::vector<uint8_t> Bytes;
-	bool bAssigned = false;
+	FReceivedBodyState Received;
 	withEntity(
-		EntityId,
-		[&Snapshot, &Bytes, &bAssigned](const agxDistributed::Entity& Entity)
-		{
-			if (const auto* Block = FindBodyBlock(Entity))
-			{
-				Snapshot.AssetId = Entity.getAssetId().getId();
-				Bytes = *Block;
-				bAssigned = (Entity.getEntityData().getFlags() &
-							 agxDistributed::EntityData::ASSIGNED_ENTITY) != 0;
-			}
-		});
-	if (Bytes.empty() || !DecodeKeyedBodies(Bytes, bAssigned, Snapshot.Bodies))
+		EntityId, [&Received](const agxDistributed::Entity& Entity)
+		{ ReadKeyedBodyState(Entity, Received); });
+	if (Received.Bytes.empty() ||
+		!DecodeKeyedBodies(Received.Bytes, Received.bAssigned, Received.State.Bodies))
 		return false;
 
-	State = MoveTemp(Snapshot);
+	State = MoveTemp(Received.State);
 	return true;
 }
 
 void FUnrealApplicationLayer::ProcessBodyStates()
 {
 	check(IsInGameThread());
-	const auto Updated = MoveTemp(UpdatedBodyStateIds);
-	for (const auto EntityId : Updated)
+	TMap<uint64, FReceivedBodyState> Pending;
 	{
-		FAGXDistributedKeyedBodyState State;
-		const auto Callback = BodyStateCallback;
-		if (Callback.IsBound() && TryGetKeyedBodyState(agxDistributed::EntityId(EntityId), State))
-			Callback.Execute(State);
+		FScopeLock Lock(&PendingBodyStatesMutex);
+		Swap(Pending, PendingBodyStates);
 	}
-
-	FRemovedBodyState Removed;
-	while (RemovedBodyStates.Dequeue(Removed))
+	for (auto& Entry : Pending)
 	{
-		FAGXDistributedKeyedBodyState State;
-		State.EntityId = Removed.EntityId;
-		State.AssetId = Removed.AssetId;
-		State.ObjectKey = MoveTemp(Removed.ObjectKey);
-		State.bEntityRemoved = true;
+		FReceivedBodyState& Received = Entry.Value;
+		if (!DecodeKeyedBodies(Received.Bytes, Received.bAssigned, Received.State.Bodies))
+			continue;
+
+		LastReceivedBodyStates.Add(Entry.Key, Received.State);
 		const auto Callback = BodyStateCallback;
-		if (Callback.IsBound() && DecodeKeyedBodies(Removed.Bytes, false, State.Bodies))
-			Callback.Execute(State);
+		Callback.ExecuteIfBound(Received.State);
 	}
 }
